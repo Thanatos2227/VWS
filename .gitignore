@@ -13,14 +13,9 @@ functions/lib/
 # Local Environment Variables & Secrets
 
 # Ephemeral Generated Security Rules (firestore.rules.template is the single source in Git)
-firestore.rules
 
 # Firebase Cache & Emulators
-.firebase/
-.config/
-firebase-debug.log
-firestore-debug.log
-ui-debug.log
+
 
 # Logs & Debugging
 npm-debug.log*
