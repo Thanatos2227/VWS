@@ -9,8 +9,6 @@ build/
 coverage/
 functions/lib/
 *.tsbuildinfo
-vite.config.d.ts
-vite.config.js
 
 # Local Environment Variables & Secrets
 
