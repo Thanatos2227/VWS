@@ -13,14 +13,6 @@ vite.config.d.ts
 vite.config.js
 
 # Local Environment Variables & Secrets
-.env
-.env.local
-.env.development.local
-.env.test.local
-.env.production.local
-*.pem
-serviceAccountKey*.json
-*service-account*.json
 
 # Ephemeral Generated Security Rules (firestore.rules.template is the single source in Git)
 firestore.rules
