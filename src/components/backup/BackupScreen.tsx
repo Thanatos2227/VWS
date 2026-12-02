@@ -248,12 +248,23 @@ export const BackupScreen: React.FC<BackupScreenProps> = ({
           </h3>
         </div>
 
-        <div className="bg-slate-50 p-4 rounded-2xl border border-slate-200 font-mono text-xs text-slate-700 leading-relaxed overflow-x-auto">
+        <div className="bg-slate-50 p-4 rounded-2xl border border-slate-200 font-mono text-xs text-slate-700 leading-relaxed">
           <div>My Google Drive /</div>
-          <div>└── Vetri Water Solutions /</div>
-          <div>&nbsp;&nbsp;&nbsp;&nbsp;├── Vetri_Water_Solutions.xlsx&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&lt;-- Master Live Workbook (Always latest)</div>
-          <div>&nbsp;&nbsp;&nbsp;&nbsp;├── Backups /&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&lt;-- Type 1: Versioned Excel Snapshots</div>
-          <div>&nbsp;&nbsp;&nbsp;&nbsp;└── Database_Backups /&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&lt;-- Type 2: Complete JSON Dumps (Retained Forever)</div>
+          <div className="mt-1 ml-2 border-l border-slate-300 pl-3 space-y-1">
+            <div className="break-words">└── Vetri Water Solutions /</div>
+            <div className="flex flex-col sm:flex-row sm:flex-wrap sm:gap-x-2 sm:pl-4">
+              <span className="break-all">├── Vetri_Water_Solutions.xlsx</span>
+              <span className="break-words">&lt;-- Master Live Workbook (Always latest)</span>
+            </div>
+            <div className="flex flex-col sm:flex-row sm:flex-wrap sm:gap-x-2 sm:pl-4">
+              <span className="break-all">├── Backups /</span>
+              <span className="break-words">&lt;-- Type 1: Versioned Excel Snapshots</span>
+            </div>
+            <div className="flex flex-col sm:flex-row sm:flex-wrap sm:gap-x-2 sm:pl-4">
+              <span className="break-all">└── Database_Backups /</span>
+              <span className="break-words">&lt;-- Type 2: Complete JSON Dumps (Retained Forever)</span>
+            </div>
+          </div>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs text-slate-600">

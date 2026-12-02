@@ -82,6 +82,11 @@ const AuthenticatedApp: React.FC = () => {
     if (Capacitor.isNativePlatform()) {
       SplashScreen.hide().catch(() => {});
 
+      if (Capacitor.getPlatform() === 'android') {
+        StatusBar.setOverlaysWebView({ overlay: false }).catch((error) => {
+          console.error('[VWS StatusBar] Failed to disable status bar overlay:', error);
+        });
+      }
       StatusBar.setStyle({ style: Style.Dark }).catch(() => {});
       StatusBar.setBackgroundColor({ color: '#0284c7' }).catch(() => {});
     }

@@ -184,14 +184,14 @@ export const SetReminderModal: React.FC<SetReminderModalProps> = ({
       aria-modal="true"
       aria-labelledby="set-reminder-modal-title"
     >
-      <div className="bg-white rounded-3xl w-full max-w-lg max-h-[92vh] flex flex-col shadow-2xl border border-slate-200">
-        <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between">
-          <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-xl bg-sky-100 text-sky-700 flex items-center justify-center">
+      <div className="bg-white rounded-2xl sm:rounded-3xl w-full max-w-lg max-h-[92vh] flex flex-col shadow-2xl border border-slate-200">
+        <div className="px-4 sm:px-6 py-3 sm:py-4 border-b border-slate-100 flex items-start justify-between gap-3">
+          <div className="min-w-0 flex items-center gap-2.5">
+            <div className="w-9 h-9 shrink-0 rounded-xl bg-sky-100 text-sky-700 flex items-center justify-center">
               <BellRing className="w-5 h-5" />
             </div>
-            <div>
-              <h2 id="set-reminder-modal-title" className="text-lg font-bold text-slate-900">
+            <div className="min-w-0">
+              <h2 id="set-reminder-modal-title" className="text-base sm:text-lg font-bold text-slate-900 leading-tight">
                 Set Customer Reminder
               </h2>
               <p className="text-xs text-slate-500">
@@ -212,7 +212,7 @@ export const SetReminderModal: React.FC<SetReminderModalProps> = ({
           </button>
         </div>
 
-        <form onSubmit={handleSave} className="flex-1 overflow-y-auto p-6 space-y-5">
+        <form onSubmit={handleSave} className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6 space-y-5">
           {errorMessage && (
             <div className="p-3 bg-red-50 text-red-700 text-xs rounded-xl border border-red-200 flex items-center gap-2">
               <AlertTriangle className="w-4 h-4 shrink-0 text-red-600" />
@@ -232,12 +232,12 @@ export const SetReminderModal: React.FC<SetReminderModalProps> = ({
           )}
 
           <div className="bg-slate-50 rounded-2xl border border-slate-200 p-4 space-y-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 text-sm font-black text-slate-900">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div className="min-w-0 flex items-center gap-2 text-sm font-black text-slate-900">
                 <User className="w-4 h-4 text-sky-600 shrink-0" />
-                <span>{target.customerName}</span>
+                <span className="min-w-0 break-words">{target.customerName}</span>
               </div>
-              <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-sky-100 text-sky-800">
+              <span className="self-start sm:self-auto px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-sky-100 text-sky-800">
                 Service: {target.serviceDate}
               </span>
             </div>
@@ -265,7 +265,7 @@ export const SetReminderModal: React.FC<SetReminderModalProps> = ({
               </span>
             </div>
 
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
               {REMINDER_INTERVAL_PRESETS.map((days) => {
                 const isSelected = !isCustomMode && intervalDays === days;
                 return (
@@ -348,12 +348,12 @@ export const SetReminderModal: React.FC<SetReminderModalProps> = ({
           </div>
         </form>
 
-        <div className="px-6 py-4 bg-slate-50 border-t border-slate-100 rounded-b-3xl flex items-center justify-between gap-2">
+        <div className="px-4 sm:px-6 py-3 sm:py-4 bg-slate-50 border-t border-slate-100 rounded-b-2xl sm:rounded-b-3xl flex items-center justify-between gap-2">
           <button
             type="button"
             onClick={onSkip}
             disabled={saving}
-            className="px-4 py-2.5 text-xs font-bold text-slate-600 hover:bg-slate-200/80 rounded-xl transition-colors"
+            className="px-3 sm:px-4 py-2.5 text-xs font-bold text-slate-600 hover:bg-slate-200/80 rounded-xl transition-colors"
           >
             Skip for Now
           </button>
@@ -361,7 +361,7 @@ export const SetReminderModal: React.FC<SetReminderModalProps> = ({
             type="button"
             onClick={handleSave}
             disabled={saving}
-            className="px-5 py-2.5 bg-sky-600 hover:bg-sky-700 active:bg-sky-800 disabled:opacity-60 text-white text-xs font-bold rounded-xl shadow-md shadow-sky-600/20 transition-all flex items-center gap-1.5"
+            className="px-4 sm:px-5 py-2.5 bg-sky-600 hover:bg-sky-700 active:bg-sky-800 disabled:opacity-60 text-white text-xs font-bold rounded-xl shadow-md shadow-sky-600/20 transition-all flex items-center gap-1.5 shrink-0"
           >
             {saving ? (
               <>

@@ -256,10 +256,10 @@ export const RemindersDashboardModal: React.FC<RemindersDashboardModalProps> = (
       aria-modal="true"
       aria-labelledby="reminders-dashboard-title"
     >
-      <div className="bg-white rounded-3xl w-full max-w-4xl max-h-[92vh] flex flex-col shadow-2xl border border-slate-200 overflow-hidden">
+      <div className="bg-white rounded-2xl sm:rounded-3xl w-full max-w-4xl max-h-[92vh] flex flex-col shadow-2xl border border-slate-200 overflow-hidden">
         {/* Header */}
-        <div className="px-4 sm:px-6 py-4 bg-gradient-to-r from-sky-700 via-sky-600 to-cyan-600 text-white flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
+        <div className="px-4 sm:px-6 py-4 bg-gradient-to-r from-sky-700 via-sky-600 to-cyan-600 text-white flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="min-w-0 flex items-center gap-3">
             <div className="relative w-10 h-10 rounded-xl bg-white/15 border border-white/20 flex items-center justify-center shrink-0">
               <Bell className="w-5 h-5 text-white" />
               {counts.alertTotal > 0 && (
@@ -268,7 +268,7 @@ export const RemindersDashboardModal: React.FC<RemindersDashboardModalProps> = (
                 </span>
               )}
             </div>
-            <div>
+            <div className="min-w-0">
               <h2 id="reminders-dashboard-title" className="text-base sm:text-lg font-black leading-tight">
                 Customer Service Reminders
               </h2>
@@ -278,7 +278,7 @@ export const RemindersDashboardModal: React.FC<RemindersDashboardModalProps> = (
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center justify-end gap-1.5 shrink-0">
             {unscheduledActiveSites.length > 0 && (
               <button
                 type="button"
@@ -657,7 +657,7 @@ export const RemindersDashboardModal: React.FC<RemindersDashboardModalProps> = (
                   </div>
 
                   <div className="mt-3 pt-3 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <div className="grid grid-cols-3 gap-2 text-xs">
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs">
                       <div className="bg-slate-50 px-2.5 py-1.5 rounded-xl border border-slate-100">
                         <span className="block text-[10px] font-semibold text-slate-400 uppercase">
                           Service Date

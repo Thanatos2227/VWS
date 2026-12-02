@@ -85,18 +85,18 @@ export const AppLayout: React.FC<AppLayoutProps> = ({
   const availableYears = [2026, 2025, 2024];
 
   return (
-    <div className="min-h-screen bg-slate-50 flex flex-col text-slate-900 pb-20 md:pb-0">
-      <header className="sticky top-0 z-40 bg-white/95 backdrop-blur border-b border-slate-200 shadow-xs">
-        <div className="max-w-7xl mx-auto px-3 sm:px-6 h-16 flex items-center justify-between gap-2">
+    <div className="app-shell bg-slate-50 flex flex-col text-slate-900">
+      <header className="app-header sticky top-0 z-40 bg-white/95 backdrop-blur border-b border-slate-200 shadow-xs">
+        <div className="max-w-7xl mx-auto px-3 sm:px-6 min-h-16 py-2 xl:py-0 flex flex-wrap xl:flex-nowrap items-center justify-between gap-2">
           
           <div 
             onClick={() => onTabChange('dashboard')} 
-            className="flex items-center gap-2.5 cursor-pointer select-none"
+            className="flex min-w-0 flex-1 items-center gap-2.5 cursor-pointer select-none"
           >
-            <div className="w-10 h-10 bg-gradient-to-tr from-sky-600 to-cyan-500 rounded-xl flex items-center justify-center shadow-md shadow-sky-600/20">
+            <div className="w-10 h-10 shrink-0 bg-gradient-to-tr from-sky-600 to-cyan-500 rounded-xl flex items-center justify-center shadow-md shadow-sky-600/20">
               <Droplets className="w-6 h-6 text-white" />
             </div>
-            <div>
+            <div className="min-w-0">
               <div className="text-base sm:text-lg font-black tracking-tight text-slate-900 leading-none">
                 VWS
               </div>
@@ -106,7 +106,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({
             </div>
           </div>
 
-          <nav className="hidden md:flex items-center gap-1">
+          <nav className="hidden xl:flex items-center gap-1">
             <button
               onClick={() => onTabChange('dashboard')}
               className={`px-3 py-2 rounded-lg text-sm font-semibold flex items-center gap-2 transition-colors ${
@@ -164,7 +164,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({
             </button>
           </nav>
 
-          <div className="flex items-center gap-2 sm:gap-3">
+          <div className="flex w-full items-center justify-between gap-2 xl:w-auto xl:justify-end xl:gap-3">
             
             <div className="flex items-center gap-1 bg-slate-100 hover:bg-slate-200/80 rounded-lg px-2 py-1 transition-colors border border-slate-200/60">
               <Calendar className="w-3.5 h-3.5 text-slate-500" />
@@ -243,59 +243,64 @@ export const AppLayout: React.FC<AppLayoutProps> = ({
         </div>
       </header>
 
-      <main className="flex-1 max-w-7xl w-full mx-auto p-3 sm:p-6">
+      <main className="flex-1 max-w-7xl w-full min-w-0 mx-auto p-3 sm:p-6">
         {children}
       </main>
 
-      <nav className="md:hidden fixed bottom-0 left-0 right-0 z-50 bg-white border-t border-slate-200 shadow-lg px-2 py-1.5 flex items-center justify-around">
+      <nav className="app-bottom-nav xl:hidden fixed bottom-0 left-0 right-0 z-30 bg-white border-t border-slate-200 shadow-lg flex items-center">
         <button
           onClick={() => onTabChange('dashboard')}
-          className={`flex flex-col items-center justify-center py-1 px-2 rounded-xl transition-colors ${
-            activeTab === 'dashboard' ? 'text-sky-600 font-bold' : 'text-slate-500 font-medium'
+          aria-current={activeTab === 'dashboard' ? 'page' : undefined}
+          className={`flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 py-1 px-1 rounded-xl transition-colors ${
+            activeTab === 'dashboard' ? 'bg-sky-50 text-sky-700 font-bold' : 'text-slate-500 font-medium'
           }`}
         >
-          <LayoutDashboard className="w-5 h-5 mb-0.5" />
-          <span className="text-[10px]">Dashboard</span>
+          <LayoutDashboard className="w-5 h-5 shrink-0" />
+          <span className="text-[10px] leading-tight">Dashboard</span>
         </button>
 
         <button
           onClick={() => onTabChange('sites')}
-          className={`flex flex-col items-center justify-center py-1 px-2 rounded-xl transition-colors ${
-            activeTab === 'sites' ? 'text-sky-600 font-bold' : 'text-slate-500 font-medium'
+          aria-current={activeTab === 'sites' ? 'page' : undefined}
+          className={`flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 py-1 px-1 rounded-xl transition-colors ${
+            activeTab === 'sites' ? 'bg-sky-50 text-sky-700 font-bold' : 'text-slate-500 font-medium'
           }`}
         >
-          <Building2 className="w-5 h-5 mb-0.5" />
-          <span className="text-[10px]">Sites</span>
+          <Building2 className="w-5 h-5 shrink-0" />
+          <span className="text-[10px] leading-tight">Sites</span>
         </button>
 
         <button
           onClick={() => onTabChange('accounts')}
-          className={`flex flex-col items-center justify-center py-1 px-2 rounded-xl transition-colors ${
-            activeTab === 'accounts' ? 'text-sky-600 font-bold' : 'text-slate-500 font-medium'
+          aria-current={activeTab === 'accounts' ? 'page' : undefined}
+          className={`flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 py-1 px-1 rounded-xl transition-colors ${
+            activeTab === 'accounts' ? 'bg-sky-50 text-sky-700 font-bold' : 'text-slate-500 font-medium'
           }`}
         >
-          <Wallet className="w-5 h-5 mb-0.5" />
-          <span className="text-[10px]">Accounts</span>
+          <Wallet className="w-5 h-5 shrink-0" />
+          <span className="text-[10px] leading-tight">Accounts</span>
         </button>
 
         <button
           onClick={() => onTabChange('backup')}
-          className={`flex flex-col items-center justify-center py-1 px-2 rounded-xl transition-colors ${
-            activeTab === 'backup' ? 'text-sky-600 font-bold' : 'text-slate-500 font-medium'
+          aria-current={activeTab === 'backup' ? 'page' : undefined}
+          className={`flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 py-1 px-1 rounded-xl transition-colors ${
+            activeTab === 'backup' ? 'bg-sky-50 text-sky-700 font-bold' : 'text-slate-500 font-medium'
           }`}
         >
-          <Cloud className="w-5 h-5 mb-0.5" />
-          <span className="text-[10px]">Backup</span>
+          <Cloud className="w-5 h-5 shrink-0" />
+          <span className="text-[10px] leading-tight">Backup</span>
         </button>
 
         <button
           onClick={() => onTabChange('recycle-bin')}
-          className={`flex flex-col items-center justify-center py-1 px-2 rounded-xl transition-colors ${
-            activeTab === 'recycle-bin' ? 'text-sky-600 font-bold' : 'text-slate-500 font-medium'
+          aria-current={activeTab === 'recycle-bin' ? 'page' : undefined}
+          className={`flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 py-1 px-1 rounded-xl transition-colors ${
+            activeTab === 'recycle-bin' ? 'bg-sky-50 text-sky-700 font-bold' : 'text-slate-500 font-medium'
           }`}
         >
-          <Trash2 className="w-5 h-5 mb-0.5" />
-          <span className="text-[10px]">Trash</span>
+          <Trash2 className="w-5 h-5 shrink-0" />
+          <span className="text-[10px] leading-tight">Trash</span>
         </button>
       </nav>
     </div>

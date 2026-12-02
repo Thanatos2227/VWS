@@ -22,6 +22,14 @@
           }
         },
         {
+          "client_id": "820277889521-kuaat5rhb27iirtl7opfidekn5if14nf.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.vetri.watersolutions",
+            "certificate_hash": "55e928256ba292fe8f0634525d30105adce32485"
+          }
+        },
+        {
           "client_id": "820277889521-ni7bhmio3fbpv0o3uteq8k4fm3ca9aib.apps.googleusercontent.com",
           "client_type": 1,
           "android_info": {

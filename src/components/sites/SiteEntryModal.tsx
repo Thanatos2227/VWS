@@ -243,15 +243,15 @@ export const SiteEntryModal: React.FC<SiteEntryModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
-      <div className="bg-white rounded-3xl w-full max-w-2xl max-h-[92vh] flex flex-col shadow-2xl border border-slate-200">
+      <div className="bg-white rounded-2xl sm:rounded-3xl w-full max-w-2xl max-h-[92vh] flex flex-col shadow-2xl border border-slate-200">
         
-        <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between">
-          <div>
+        <div className="px-4 sm:px-6 py-3 sm:py-4 border-b border-slate-100 flex items-start justify-between gap-3">
+          <div className="min-w-0">
             <div className="flex items-center gap-2">
-              <div className="w-8 h-8 rounded-lg bg-sky-100 text-sky-700 flex items-center justify-center">
+              <div className="w-8 h-8 shrink-0 rounded-lg bg-sky-100 text-sky-700 flex items-center justify-center">
                 <Droplets className="w-4 h-4" />
               </div>
-              <h2 className="text-lg font-bold text-slate-900">
+              <h2 className="min-w-0 text-base sm:text-lg font-bold text-slate-900 leading-tight">
                 {isCorrection 
                   ? `Correct Site Record (v${existingRecord!.version + 1})` 
                   : 'New Customer Site Entry'}
@@ -265,13 +265,13 @@ export const SiteEntryModal: React.FC<SiteEntryModalProps> = ({
           </div>
           <button
             onClick={onClose}
-            className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg transition-colors"
+            className="shrink-0 p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg transition-colors"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto p-6 space-y-6">
+        <form onSubmit={handleSubmit} className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6 space-y-6">
           
           {errorMessage && (
             <div className="p-3 bg-red-50 text-red-700 text-xs rounded-xl border border-red-200 flex items-center gap-2">
@@ -425,7 +425,7 @@ export const SiteEntryModal: React.FC<SiteEntryModalProps> = ({
                     key={idx} 
                     className="p-3.5 bg-slate-50 border border-slate-200 rounded-2xl space-y-3"
                   >
-                    <div className="flex items-center justify-between">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="text-xs font-bold text-slate-700">
                         Tank #{idx + 1}
                       </span>
@@ -434,7 +434,7 @@ export const SiteEntryModal: React.FC<SiteEntryModalProps> = ({
                         <button
                           type="button"
                           onClick={() => handleTankChange(idx, 'tankType', 'OHT')}
-                          className={`px-3 py-1 rounded text-xs font-bold transition-colors ${
+                          className={`px-2 sm:px-3 py-1 rounded text-[11px] sm:text-xs font-bold transition-colors ${
                             tank.tankType === 'OHT' 
                               ? 'bg-sky-600 text-white shadow-2xs' 
                               : 'text-slate-600 hover:text-slate-900'
@@ -445,7 +445,7 @@ export const SiteEntryModal: React.FC<SiteEntryModalProps> = ({
                         <button
                           type="button"
                           onClick={() => handleTankChange(idx, 'tankType', 'UG')}
-                          className={`px-3 py-1 rounded text-xs font-bold transition-colors ${
+                          className={`px-2 sm:px-3 py-1 rounded text-[11px] sm:text-xs font-bold transition-colors ${
                             tank.tankType === 'UG' 
                               ? 'bg-sky-600 text-white shadow-2xs' 
                               : 'text-slate-600 hover:text-slate-900'
@@ -467,8 +467,8 @@ export const SiteEntryModal: React.FC<SiteEntryModalProps> = ({
                       )}
                     </div>
 
-                    <div className="grid grid-cols-4 gap-2 text-center">
-                      <div>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center">
+                      <div className="min-w-0">
                         <label className="block text-[10px] font-bold text-slate-500 uppercase mb-0.5">
                           L (ft) *
                         </label>
@@ -483,7 +483,7 @@ export const SiteEntryModal: React.FC<SiteEntryModalProps> = ({
                           className="w-full p-2 bg-white border border-slate-200 rounded-lg text-xs font-bold text-slate-800 text-center outline-none focus:border-sky-500"
                         />
                       </div>
-                      <div>
+                      <div className="min-w-0">
                         <label className="block text-[10px] font-bold text-slate-500 uppercase mb-0.5">
                           B (ft) *
                         </label>
@@ -498,7 +498,7 @@ export const SiteEntryModal: React.FC<SiteEntryModalProps> = ({
                           className="w-full p-2 bg-white border border-slate-200 rounded-lg text-xs font-bold text-slate-800 text-center outline-none focus:border-sky-500"
                         />
                       </div>
-                      <div>
+                      <div className="min-w-0">
                         <label className="block text-[10px] font-bold text-slate-500 uppercase mb-0.5">
                           H (ft) *
                         </label>
@@ -513,11 +513,11 @@ export const SiteEntryModal: React.FC<SiteEntryModalProps> = ({
                           className="w-full p-2 bg-white border border-slate-200 rounded-lg text-xs font-bold text-slate-800 text-center outline-none focus:border-sky-500"
                         />
                       </div>
-                      <div className="bg-sky-50/80 rounded-lg p-2 border border-sky-100 flex flex-col justify-center">
-                        <span className="text-[10px] font-bold text-sky-700 uppercase">
+                      <div className="min-w-0 bg-sky-50/80 rounded-lg p-1.5 sm:p-2 border border-sky-100 flex flex-col justify-center">
+                        <span className="text-[9px] sm:text-[10px] font-bold text-sky-700 uppercase">
                           Capacity
                         </span>
-                        <span className="text-xs font-black text-sky-900 truncate">
+                        <span className="text-[10px] sm:text-xs font-black text-sky-900 truncate">
                           {capacity.toLocaleString('en-IN')} L
                         </span>
                       </div>
@@ -663,12 +663,12 @@ export const SiteEntryModal: React.FC<SiteEntryModalProps> = ({
 
         </form>
 
-        <div className="px-6 py-4 bg-slate-50 border-t border-slate-100 rounded-b-3xl flex items-center justify-end gap-2">
+        <div className="px-4 sm:px-6 py-3 sm:py-4 bg-slate-50 border-t border-slate-100 rounded-b-2xl sm:rounded-b-3xl flex flex-col-reverse sm:flex-row items-stretch sm:items-center justify-end gap-2">
           <button
             type="button"
             onClick={onClose}
             disabled={saving}
-            className="px-4 py-2.5 text-xs font-bold text-slate-600 hover:bg-slate-200/80 rounded-xl transition-colors"
+            className="w-full sm:w-auto px-4 py-2.5 text-xs font-bold text-slate-600 hover:bg-slate-200/80 rounded-xl transition-colors"
           >
             Cancel
           </button>
@@ -676,7 +676,7 @@ export const SiteEntryModal: React.FC<SiteEntryModalProps> = ({
             type="button"
             onClick={handleSubmit}
             disabled={saving}
-            className="px-5 py-2.5 bg-sky-600 hover:bg-sky-700 active:bg-sky-800 disabled:opacity-60 text-white text-xs font-bold rounded-xl shadow-md shadow-sky-600/20 transition-all flex items-center gap-1.5"
+            className="w-full sm:w-auto px-5 py-2.5 bg-sky-600 hover:bg-sky-700 active:bg-sky-800 disabled:opacity-60 text-white text-xs font-bold rounded-xl shadow-md shadow-sky-600/20 transition-all flex items-center justify-center gap-1.5"
           >
             {saving ? (
               <>
