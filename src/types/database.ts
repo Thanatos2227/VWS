@@ -223,3 +223,37 @@ export interface MasterWorkbookPointerRecord {
   checksumSha256: string;
   updatedAt: Timestamp | Date;
 }
+
+export type ReminderStoredStatus = 'ACTIVE' | 'COMPLETED';
+
+export type ReminderComputedStatus = 'OVERDUE' | 'DUE_TODAY' | 'UPCOMING' | 'COMPLETED';
+
+export interface CustomerReminderRecord {
+  id: string;
+  customerKey: string;
+  sourceSiteId: string;
+  sourceSiteOriginalId: string;
+  customerName: string;
+  contactNumber: string;
+  location: string;
+  serviceDate: string;
+  intervalDays: number;
+  nextReminderDate: string;
+  isManualDate: boolean;
+  status: ReminderStoredStatus;
+  cycleNumber: number;
+  completedAt?: Timestamp | Date | string | null;
+  completionReason?: 'MANUAL_COMPLETE' | 'NEW_SERVICE_RECORDED' | null;
+  supersededByReminderId?: string | null;
+  isDeleted?: boolean;
+  createdAt: Timestamp | Date | string;
+  updatedAt: Timestamp | Date | string;
+  createdBy?: string;
+}
+
+export interface ReminderSettingsRecord {
+  id: 'default';
+  defaultIntervalDays: number;
+  updatedAt: Timestamp | Date | string;
+  updatedBy?: string;
+}

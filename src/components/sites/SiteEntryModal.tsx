@@ -2,6 +2,7 @@
 import React, { useState, useEffect } from 'react';
 import { SiteRecord } from '../../types/database';
 import { SiteFormData } from '../../services/siteService';
+import { getLocalDateString } from '../../services/reminderService';
 import { calculateTankCapacityLitres } from '../../utils/tank';
 import { calculateFinalValue, toPaise, toRupees, checkFinancialWarningCeilings, formatIndianRupees } from '../../utils/money';
 import { 
@@ -16,22 +17,31 @@ import {
   Droplets
 } from 'lucide-react';
 
+export interface SiteCustomerPrefill {
+  customerName: string;
+  location: string;
+  contactNumber: string;
+  googleLocation?: string;
+}
+
 interface SiteEntryModalProps {
   isOpen: boolean;
   onClose: () => void;
   onSubmit: (formData: SiteFormData) => Promise<void>;
   existingRecord?: SiteRecord | null;
+  prefillCustomer?: SiteCustomerPrefill | null;
 }
 
 export const SiteEntryModal: React.FC<SiteEntryModalProps> = ({
   isOpen,
   onClose,
   onSubmit,
-  existingRecord
+  existingRecord,
+  prefillCustomer
 }) => {
   const isCorrection = Boolean(existingRecord);
 
-  const [workDate, setWorkDate] = useState<string>(new Date().toISOString().slice(0, 10));
+  const [workDate, setWorkDate] = useState<string>(getLocalDateString());
   const [customerName, setCustomerName] = useState<string>('');
   const [location, setLocation] = useState<string>('');
   const [contactNumber, setContactNumber] = useState<string>('');
@@ -78,11 +88,11 @@ export const SiteEntryModal: React.FC<SiteEntryModalProps> = ({
         }))
       );
     } else {
-      setWorkDate(new Date().toISOString().slice(0, 10));
-      setCustomerName('');
-      setLocation('');
-      setContactNumber('');
-      setGoogleLocation('');
+      setWorkDate(getLocalDateString());
+      setCustomerName(prefillCustomer?.customerName || '');
+      setLocation(prefillCustomer?.location || '');
+      setContactNumber(prefillCustomer?.contactNumber || '');
+      setGoogleLocation(prefillCustomer?.googleLocation || '');
       setBillNumber('');
       setPaymentMode('');
       setBillValue('');
@@ -92,7 +102,7 @@ export const SiteEntryModal: React.FC<SiteEntryModalProps> = ({
     }
     setErrorMessage(null);
     setWarningMessage(null);
-  }, [existingRecord, isOpen]);
+  }, [existingRecord, prefillCustomer, isOpen]);
 
   if (!isOpen) return null;
 

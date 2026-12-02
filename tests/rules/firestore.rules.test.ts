@@ -61,6 +61,24 @@ describe('Firestore Declarative Security Rules (VER-10 / DOC-006)', () => {
       expect(tasksSection).toContain("request.resource.data.status == 'PENDING'");
       expect(tasksSection).toContain('request.resource.data.attempts == 0');
     });
+
+    it('restricts customer_reminders and reminder_settings to authorized owner', () => {
+      const remindersSection = templateContent.slice(
+        templateContent.indexOf('match /customer_reminders/{reminderId}'),
+        templateContent.indexOf('match /reminder_settings/{settingId}')
+      );
+      expect(remindersSection).toContain('allow read: if isAuthorizedOwner()');
+      expect(remindersSection).toContain('allow create, update: if isAuthorizedOwner()');
+      expect(remindersSection).toContain('allow delete: if false');
+
+      const settingsSection = templateContent.slice(
+        templateContent.indexOf('match /reminder_settings/{settingId}'),
+        templateContent.indexOf('match /committed_operations/{idempotencyKey}')
+      );
+      expect(settingsSection).toContain('allow read: if isAuthorizedOwner()');
+      expect(settingsSection).toContain('allow create, update: if isAuthorizedOwner()');
+      expect(settingsSection).toContain('allow delete: if false');
+    });
   });
 
   describe('Compiled firestore.rules Single-Owner Identity Verification', () => {

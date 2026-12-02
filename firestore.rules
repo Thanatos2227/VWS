@@ -98,6 +98,40 @@ service cloud.firestore {
       allow write: if false;
     }
 
+    match /customer_reminders/{reminderId} {
+      allow read: if isAuthorizedOwner();
+
+      allow create, update: if isAuthorizedOwner() &&
+                               request.resource.data.keys().hasAll([
+                                 'id', 'customerKey', 'customerName', 'contactNumber',
+                                 'location', 'serviceDate', 'intervalDays', 'nextReminderDate', 'status'
+                               ]) &&
+                               request.resource.data.id is string &&
+                               request.resource.data.customerKey is string &&
+                               request.resource.data.customerName is string &&
+                               request.resource.data.contactNumber is string &&
+                               request.resource.data.location is string &&
+                               request.resource.data.serviceDate is string &&
+                               request.resource.data.nextReminderDate is string &&
+                               request.resource.data.intervalDays is int &&
+                               request.resource.data.intervalDays >= 1 &&
+                               request.resource.data.intervalDays <= 3650 &&
+                               request.resource.data.status in ['ACTIVE', 'COMPLETED'];
+
+      allow delete: if false;
+    }
+
+    match /reminder_settings/{settingId} {
+      allow read: if isAuthorizedOwner();
+
+      allow create, update: if isAuthorizedOwner() &&
+                               request.resource.data.defaultIntervalDays is int &&
+                               request.resource.data.defaultIntervalDays >= 1 &&
+                               request.resource.data.defaultIntervalDays <= 3650;
+
+      allow delete: if false;
+    }
+
     match /committed_operations/{idempotencyKey} {
       allow read, write: if false;
     }

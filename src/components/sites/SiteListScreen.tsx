@@ -12,7 +12,8 @@ import {
   Edit3, 
   History, 
   Trash2, 
-  ExternalLink
+  ExternalLink,
+  Bell
 } from 'lucide-react';
 
 interface SiteListScreenProps {
@@ -22,6 +23,7 @@ interface SiteListScreenProps {
   onEditSite: (site: SiteRecord) => void;
   onViewHistory: (site: SiteRecord) => void;
   onDeleteSite: (siteId: string) => Promise<void>;
+  onConfigureReminder?: (site: SiteRecord) => void;
 }
 
 export const SiteListScreen: React.FC<SiteListScreenProps> = ({
@@ -30,7 +32,8 @@ export const SiteListScreen: React.FC<SiteListScreenProps> = ({
   onOpenNewSiteModal,
   onEditSite,
   onViewHistory,
-  onDeleteSite
+  onDeleteSite,
+  onConfigureReminder
 }) => {
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [filterPaymentMode, setFilterPaymentMode] = useState<'All' | 'Cash' | 'Online'>('All');
@@ -277,6 +280,17 @@ export const SiteListScreen: React.FC<SiteListScreenProps> = ({
                           >
                             <History className="w-4 h-4" />
                           </button>
+
+                          {onConfigureReminder && (
+                            <button
+                              onClick={() => onConfigureReminder(site)}
+                              className="p-1.5 text-slate-500 hover:text-sky-700 hover:bg-sky-50 rounded-lg transition-colors"
+                              title="Configure Service Reminder"
+                              aria-label="Configure Service Reminder"
+                            >
+                              <Bell className="w-4 h-4" />
+                            </button>
+                          )}
 
                           <button
                             onClick={() => handleDelete(site)}

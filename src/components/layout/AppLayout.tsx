@@ -13,7 +13,8 @@ import {
   LogOut, 
   Wifi, 
   WifiOff, 
-  Calendar
+  Calendar,
+  Bell
 } from 'lucide-react';
 
 export type ActiveTab = 'dashboard' | 'sites' | 'accounts' | 'backup' | 'recycle-bin';
@@ -23,6 +24,8 @@ interface AppLayoutProps {
   onTabChange: (tab: ActiveTab) => void;
   selectedYear: number;
   onYearChange: (year: number) => void;
+  reminderAlertCount?: number;
+  onOpenReminders?: () => void;
   children: React.ReactNode;
 }
 
@@ -31,6 +34,8 @@ export const AppLayout: React.FC<AppLayoutProps> = ({
   onTabChange,
   selectedYear,
   onYearChange,
+  reminderAlertCount = 0,
+  onOpenReminders,
   children
 }) => {
   const { currentUser, signOut } = useAuth();
@@ -199,6 +204,25 @@ export const AppLayout: React.FC<AppLayoutProps> = ({
             </div>
 
             <div className="flex items-center gap-2 pl-1 border-l border-slate-200">
+              {onOpenReminders && (
+                <button
+                  type="button"
+                  onClick={onOpenReminders}
+                  aria-label="Customer Service Reminders"
+                  title="Customer Service Reminders"
+                  className="relative p-1.5 text-slate-600 hover:text-sky-700 hover:bg-sky-50 rounded-lg transition-colors"
+                >
+                  <Bell className="w-5 h-5" />
+                  {reminderAlertCount > 0 && (
+                    <span
+                      data-testid="notification-bell-badge"
+                      className="absolute -top-1 -right-1 min-w-4 h-4 px-1 rounded-full bg-rose-600 text-white text-[10px] font-black flex items-center justify-center shadow-xs"
+                    >
+                      {reminderAlertCount > 99 ? '99+' : reminderAlertCount}
+                    </span>
+                  )}
+                </button>
+              )}
               <div 
                 className="w-8 h-8 rounded-full bg-sky-100 border border-sky-300 text-sky-800 flex items-center justify-center text-xs font-bold uppercase"
                 title={currentUser?.email || 'Owner'}
