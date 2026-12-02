@@ -94,6 +94,17 @@ describe('Callable Client API & Error Normalization', () => {
       expect(normalized.code).toBe('unavailable');
       expect(normalized.message).toContain('Network connectivity lost');
     });
+
+    it('replaces bare internal errors with a useful message without hiding the code', () => {
+      const normalized = normalizeCallableError({
+        code: 'functions/internal',
+        message: 'internal'
+      });
+
+      expect(normalized.code).toBe('internal');
+      expect(normalized.message).toContain('server error');
+      expect(normalized.message).not.toBe('internal');
+    });
   });
 
   describe('Callable Invocations with Mock Functions SDK', () => {

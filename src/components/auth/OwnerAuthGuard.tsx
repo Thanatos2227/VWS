@@ -1,8 +1,10 @@
 
 import React, { useState } from 'react';
 import { useAuth } from '../../context/AuthContext';
+import { useBranding } from '../../context/BrandingContext';
 import { AUTHORIZED_OWNER_EMAIL } from '../../constants/app';
-import { ShieldAlert, Droplets, LogIn, Loader2, CheckCircle2 } from 'lucide-react';
+import { ShieldAlert, LogIn, Loader2, CheckCircle2 } from 'lucide-react';
+import { CompanyLogo } from '../branding/CompanyLogo';
 
 interface OwnerAuthGuardProps {
   children: React.ReactNode;
@@ -10,6 +12,7 @@ interface OwnerAuthGuardProps {
 
 export const OwnerAuthGuard: React.FC<OwnerAuthGuardProps> = ({ children }) => {
   const { currentUser, isOwner, loading, unauthorizedAttemptEmail, signInWithGoogle, clearUnauthorizedState } = useAuth();
+  const { companyName } = useBranding();
   const [signingIn, setSigningIn] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
@@ -32,10 +35,11 @@ export const OwnerAuthGuard: React.FC<OwnerAuthGuardProps> = ({ children }) => {
   if (loading) {
     return (
       <div className="flex flex-col items-center justify-center min-h-screen bg-slate-50 p-4">
-        <div className="w-14 h-14 bg-sky-600 rounded-2xl flex items-center justify-center shadow-lg shadow-sky-200 animate-pulse mb-4">
-          <Droplets className="w-8 h-8 text-white" />
-        </div>
-        <h1 className="text-xl font-bold text-slate-800">Vetri Water Solutions</h1>
+        <CompanyLogo
+          className="mb-4 h-14 w-14 animate-pulse rounded-2xl bg-sky-600 shadow-lg shadow-sky-200"
+          iconClassName="h-8 w-8 text-white"
+        />
+        <h1 className="text-xl font-bold text-slate-800">{companyName}</h1>
         <p className="text-xs text-slate-500 mt-1">Verifying owner credentials...</p>
         <Loader2 className="w-5 h-5 text-sky-600 animate-spin mt-4" />
       </div>
@@ -73,11 +77,12 @@ export const OwnerAuthGuard: React.FC<OwnerAuthGuardProps> = ({ children }) => {
     return (
       <div className="flex flex-col items-center justify-center min-h-screen bg-gradient-to-b from-sky-50 via-slate-50 to-slate-100 p-4">
         <div className="w-full max-w-sm bg-white border border-slate-200/80 rounded-3xl p-8 shadow-xl text-center">
-          <div className="w-16 h-16 bg-gradient-to-tr from-sky-600 to-cyan-500 rounded-2xl flex items-center justify-center mx-auto mb-5 shadow-lg shadow-sky-500/25">
-            <Droplets className="w-9 h-9 text-white" />
-          </div>
+          <CompanyLogo
+            className="mx-auto mb-5 h-16 w-16 rounded-2xl bg-gradient-to-tr from-sky-600 to-cyan-500 shadow-lg shadow-sky-500/25"
+            iconClassName="h-9 w-9 text-white"
+          />
           <h1 className="text-2xl font-black tracking-tight text-slate-900 mb-1">
-            Vetri Water Solutions
+            {companyName}
           </h1>
           <p className="text-xs uppercase tracking-wider font-semibold text-sky-700 mb-6">
             Internal Operations Portal

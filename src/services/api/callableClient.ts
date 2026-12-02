@@ -170,6 +170,14 @@ export function normalizeCallableError(err: unknown, idempotencyKey?: string): C
   const raw = err as { code?: string; message?: string; details?: unknown };
   const rawCode = typeof raw?.code === 'string' ? raw.code : '';
   const rawMessage = typeof raw?.message === 'string' ? raw.message : 'Unknown error during callable invocation.';
+  if (import.meta.env.DEV) {
+    console.error('[VWS] Callable request failed', {
+      code: rawCode || 'unknown',
+      message: rawMessage,
+      details: raw?.details,
+      stack: err instanceof Error ? err.stack : undefined
+    });
+  }
 
   const isNetwork = 
     rawCode === 'unavailable' ||
@@ -187,6 +195,8 @@ export function normalizeCallableError(err: unknown, idempotencyKey?: string): C
     userFriendlyMsg = 'Authentication Required: Please sign in with your authorized Google account.';
   } else if (isNetwork) {
     userFriendlyMsg = `Network connectivity lost. Operation status is UNKNOWN (Idempotency Key: ${idempotencyKey || 'none'}). Do not duplicate manual submission.`;
+  } else if (cleanCode === 'internal') {
+    userFriendlyMsg = 'The site entry could not be saved because of a server error. Please try again. If this continues, contact support.';
   }
 
   return new CallableApiError(userFriendlyMsg, cleanCode, raw?.details, isNetwork, idempotencyKey);

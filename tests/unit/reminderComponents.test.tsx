@@ -3,6 +3,7 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { SetReminderModal } from '../../src/components/reminders/SetReminderModal';
 import { RemindersDashboardModal } from '../../src/components/reminders/RemindersDashboardModal';
 import { AppLayout } from '../../src/components/layout/AppLayout';
+import { BrandingProvider } from '../../src/context/BrandingContext';
 import App from '../../src/App';
 import { CustomerReminderRecord, SiteRecord } from '../../src/types/database';
 import * as AuthContextModule from '../../src/context/AuthContext';
@@ -155,34 +156,70 @@ describe('RemindersDashboardModal & Notification Bell', () => {
     });
 
     const { rerender } = render(
-      <AppLayout
-        activeTab="dashboard"
-        onTabChange={vi.fn()}
-        selectedYear={2026}
-        onYearChange={vi.fn()}
-        reminderAlertCount={3}
-        onOpenReminders={vi.fn()}
-      >
-        <div>Body</div>
-      </AppLayout>
+      <BrandingProvider>
+        <AppLayout
+          activeTab="dashboard"
+          onTabChange={vi.fn()}
+          selectedYear={2026}
+          onYearChange={vi.fn()}
+          reminderAlertCount={3}
+          onOpenReminders={vi.fn()}
+        >
+          <div>Body</div>
+        </AppLayout>
+      </BrandingProvider>
     );
 
     expect(screen.getByTestId('notification-bell-badge')).toHaveTextContent('3');
 
     rerender(
-      <AppLayout
-        activeTab="dashboard"
-        onTabChange={vi.fn()}
-        selectedYear={2026}
-        onYearChange={vi.fn()}
-        reminderAlertCount={0}
-        onOpenReminders={vi.fn()}
-      >
-        <div>Body</div>
-      </AppLayout>
+      <BrandingProvider>
+        <AppLayout
+          activeTab="dashboard"
+          onTabChange={vi.fn()}
+          selectedYear={2026}
+          onYearChange={vi.fn()}
+          reminderAlertCount={0}
+          onOpenReminders={vi.fn()}
+        >
+          <div>Body</div>
+        </AppLayout>
+      </BrandingProvider>
     );
 
     expect(screen.queryByTestId('notification-bell-badge')).not.toBeInTheDocument();
+  });
+
+  it('opens the menu from the header and closes it from the backdrop', () => {
+    vi.spyOn(AuthContextModule, 'useAuth').mockReturnValue({
+      currentUser: { email: 'vetriwatersolution@gmail.com' } as any,
+      isOwner: true,
+      loading: false,
+      unauthorizedAttemptEmail: null,
+      signInWithGoogle: vi.fn(),
+      signOut: vi.fn(),
+      clearUnauthorizedState: vi.fn()
+    });
+
+    const { container } = render(
+      <BrandingProvider>
+        <AppLayout
+          activeTab="dashboard"
+          onTabChange={vi.fn()}
+          selectedYear={2026}
+          onYearChange={vi.fn()}
+        >
+          <div>Body</div>
+        </AppLayout>
+      </BrandingProvider>
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open menu' }));
+    expect(container.querySelector('#app-menu-drawer')).toHaveAttribute('aria-hidden', 'false');
+    expect(screen.getByRole('navigation', { name: 'Application navigation' })).toBeInTheDocument();
+
+    fireEvent.click(container.querySelector('#app-menu-drawer')!);
+    expect(container.querySelector('#app-menu-drawer')).toHaveAttribute('aria-hidden', 'true');
   });
 
   it('renders at least 15 actual reminder records in a scrollable list without auto-completing', () => {

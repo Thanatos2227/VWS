@@ -1,6 +1,7 @@
 
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { AuthProvider, useAuth } from './context/AuthContext';
+import { BrandingProvider } from './context/BrandingContext';
 import { OwnerAuthGuard } from './components/auth/OwnerAuthGuard';
 import { AppLayout, ActiveTab } from './components/layout/AppLayout';
 import { DashboardScreen } from './components/dashboard/DashboardScreen';
@@ -51,6 +52,7 @@ const AuthenticatedApp: React.FC = () => {
 
   const [activeTab, setActiveTab] = useState<ActiveTab>('dashboard');
   const [selectedYear, setSelectedYear] = useState<number>(currentYear);
+  const [isMobileMenuOpen, setIsMobileMenuOpen] = useState<boolean>(false);
 
   const [sites, setSites] = useState<SiteRecord[]>([]);
   const [deletedSites, setDeletedSites] = useState<SiteRecord[]>([]);
@@ -145,6 +147,10 @@ const AuthenticatedApp: React.FC = () => {
         setIsHistoryModalOpen(false);
         return;
       }
+      if (isMobileMenuOpen) {
+        setIsMobileMenuOpen(false);
+        return;
+      }
       if (activeTab !== 'dashboard') {
         setActiveTab('dashboard');
         return;
@@ -155,7 +161,7 @@ const AuthenticatedApp: React.FC = () => {
     return () => {
       backListener.then((handle) => handle.remove());
     };
-  }, [isSetReminderModalOpen, isRemindersModalOpen, isSiteModalOpen, isHistoryModalOpen, activeTab]);
+  }, [isSetReminderModalOpen, isRemindersModalOpen, isSiteModalOpen, isHistoryModalOpen, isMobileMenuOpen, activeTab]);
 
   useEffect(() => {
     const unsubReminders = subscribeCustomerReminders((updatedReminders) => {
@@ -375,6 +381,8 @@ const AuthenticatedApp: React.FC = () => {
       onTabChange={setActiveTab}
       selectedYear={selectedYear}
       onYearChange={setSelectedYear}
+      isMenuOpen={isMobileMenuOpen}
+      onMenuOpenChange={setIsMobileMenuOpen}
       reminderAlertCount={reminderAlertCount}
       onOpenReminders={() => {
         refreshTodayDate();
@@ -476,11 +484,13 @@ const AuthenticatedApp: React.FC = () => {
 
 export const App: React.FC = () => {
   return (
-    <AuthProvider>
-      <OwnerAuthGuard>
-        <AuthenticatedApp />
-      </OwnerAuthGuard>
-    </AuthProvider>
+    <BrandingProvider>
+      <AuthProvider>
+        <OwnerAuthGuard>
+          <AuthenticatedApp />
+        </OwnerAuthGuard>
+      </AuthProvider>
+    </BrandingProvider>
   );
 };
 

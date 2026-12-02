@@ -1,10 +1,12 @@
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { Network } from '@capacitor/network';
 import { useAuth } from '../../context/AuthContext';
+import { useBranding } from '../../context/BrandingContext';
+import { CompanyLogo } from '../branding/CompanyLogo';
+import { MobileMenuDrawer } from './MobileMenuDrawer';
 import { 
-  Droplets, 
   LayoutDashboard, 
   Building2, 
   Wallet, 
@@ -14,7 +16,9 @@ import {
   Wifi, 
   WifiOff, 
   Calendar,
-  Bell
+  Bell,
+  Menu,
+  Settings
 } from 'lucide-react';
 
 export type ActiveTab = 'dashboard' | 'sites' | 'accounts' | 'backup' | 'recycle-bin';
@@ -24,6 +28,8 @@ interface AppLayoutProps {
   onTabChange: (tab: ActiveTab) => void;
   selectedYear: number;
   onYearChange: (year: number) => void;
+  isMenuOpen?: boolean;
+  onMenuOpenChange?: (isOpen: boolean) => void;
   reminderAlertCount?: number;
   onOpenReminders?: () => void;
   children: React.ReactNode;
@@ -34,13 +40,21 @@ export const AppLayout: React.FC<AppLayoutProps> = ({
   onTabChange,
   selectedYear,
   onYearChange,
+  isMenuOpen: controlledMenuOpen,
+  onMenuOpenChange,
   reminderAlertCount = 0,
   onOpenReminders,
   children
 }) => {
   const { currentUser, signOut } = useAuth();
+  const { companyName } = useBranding();
   const [isOnline, setIsOnline] = useState<boolean>(navigator.onLine);
   const [signingOut, setSigningOut] = useState<boolean>(false);
+  const [internalMenuOpen, setInternalMenuOpen] = useState<boolean>(false);
+  const isMenuOpen = controlledMenuOpen ?? internalMenuOpen;
+  const updateMenuOpen = onMenuOpenChange ?? setInternalMenuOpen;
+
+  const closeMenu = useCallback(() => updateMenuOpen(false), [updateMenuOpen]);
 
   useEffect(() => {
     let cleanup: (() => void) | undefined;
@@ -93,20 +107,32 @@ export const AppLayout: React.FC<AppLayoutProps> = ({
             onClick={() => onTabChange('dashboard')} 
             className="flex min-w-0 flex-1 items-center gap-2.5 cursor-pointer select-none"
           >
-            <div className="w-10 h-10 shrink-0 bg-gradient-to-tr from-sky-600 to-cyan-500 rounded-xl flex items-center justify-center shadow-md shadow-sky-600/20">
-              <Droplets className="w-6 h-6 text-white" />
-            </div>
+            <CompanyLogo
+              className="h-10 w-10 rounded-xl bg-gradient-to-tr from-sky-600 to-cyan-500 shadow-md shadow-sky-600/20"
+              iconClassName="h-6 w-6 text-white"
+            />
             <div className="min-w-0">
               <div className="text-base sm:text-lg font-black tracking-tight text-slate-900 leading-none">
                 VWS
               </div>
-              <div className="text-[10px] sm:text-xs font-semibold text-sky-700 tracking-wide uppercase leading-tight">
-                Vetri Water Solutions
+              <div className="truncate text-[10px] sm:text-xs font-semibold text-sky-700 tracking-wide uppercase leading-tight">
+                {companyName}
               </div>
             </div>
           </div>
 
-          <nav className="hidden xl:flex items-center gap-1">
+          <button
+            type="button"
+            onClick={() => updateMenuOpen(true)}
+            aria-label="Open menu"
+            aria-expanded={isMenuOpen}
+            aria-controls="app-menu-drawer"
+            className="xl:hidden shrink-0 rounded-lg p-2 text-slate-600 transition-colors hover:bg-slate-100 hover:text-sky-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
+          >
+            <Menu className="h-5 w-5" />
+          </button>
+
+          {!isMenuOpen && <nav className="hidden xl:flex items-center gap-1">
             <button
               onClick={() => onTabChange('dashboard')}
               className={`px-3 py-2 rounded-lg text-sm font-semibold flex items-center gap-2 transition-colors ${
@@ -162,7 +188,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({
               <Trash2 className="w-4 h-4" />
               <span>Recycle Bin</span>
             </button>
-          </nav>
+          </nav>}
 
           <div className="flex w-full items-center justify-between gap-2 xl:w-auto xl:justify-end xl:gap-3">
             
@@ -223,6 +249,17 @@ export const AppLayout: React.FC<AppLayoutProps> = ({
                   )}
                 </button>
               )}
+              <button
+                type="button"
+                onClick={() => updateMenuOpen(true)}
+                aria-label="Company settings"
+                aria-expanded={isMenuOpen}
+                aria-controls="app-menu-drawer"
+                title="Company Settings"
+                className="hidden xl:inline-flex rounded-lg p-1.5 text-slate-600 transition-colors hover:bg-sky-50 hover:text-sky-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
+              >
+                <Settings className="h-5 w-5" />
+              </button>
               <div 
                 className="w-8 h-8 rounded-full bg-sky-100 border border-sky-300 text-sky-800 flex items-center justify-center text-xs font-bold uppercase"
                 title={currentUser?.email || 'Owner'}
@@ -303,6 +340,13 @@ export const AppLayout: React.FC<AppLayoutProps> = ({
           <span className="text-[10px] leading-tight">Trash</span>
         </button>
       </nav>
+
+      <MobileMenuDrawer
+        isOpen={isMenuOpen}
+        activeTab={activeTab}
+        onTabChange={onTabChange}
+        onClose={closeMenu}
+      />
     </div>
   );
 };

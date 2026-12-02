@@ -1,5 +1,5 @@
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { SiteRecord } from '../../types/database';
 import { SiteFormData } from '../../services/siteService';
 import { getLocalDateString } from '../../services/reminderService';
@@ -62,6 +62,7 @@ export const SiteEntryModal: React.FC<SiteEntryModalProps> = ({
   ]);
 
   const [saving, setSaving] = useState<boolean>(false);
+  const savingRef = useRef(false);
   const [capturingGps, setCapturingGps] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [warningMessage, setWarningMessage] = useState<string | null>(null);
@@ -160,6 +161,7 @@ export const SiteEntryModal: React.FC<SiteEntryModalProps> = ({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (savingRef.current) return;
     setErrorMessage(null);
     setWarningMessage(null);
 
@@ -210,6 +212,7 @@ export const SiteEntryModal: React.FC<SiteEntryModalProps> = ({
       return;
     }
 
+    savingRef.current = true;
     setSaving(true);
     try {
       const formData: SiteFormData = {
@@ -237,6 +240,7 @@ export const SiteEntryModal: React.FC<SiteEntryModalProps> = ({
       const msg = err instanceof Error ? err.message : 'Failed to save site entry.';
       setErrorMessage(msg);
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   };

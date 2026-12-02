@@ -1,12 +1,20 @@
 
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import type { ReactNode } from 'react';
 import { OwnerAuthGuard } from '../../src/components/auth/OwnerAuthGuard';
+import { BrandingProvider } from '../../src/context/BrandingContext';
 import { DashboardScreen } from '../../src/components/dashboard/DashboardScreen';
 import { SiteEntryModal } from '../../src/components/sites/SiteEntryModal';
 import * as AuthContextModule from '../../src/context/AuthContext';
 import { SiteRecord } from '../../src/types/database';
 import { formatIndianRupees } from '../../src/utils/money';
+
+const renderOwnerAuthGuard = (children: ReactNode) => render(
+  <BrandingProvider>
+    <OwnerAuthGuard>{children}</OwnerAuthGuard>
+  </BrandingProvider>
+);
 
 describe('OwnerAuthGuard (SCR-01 & DOC-006 §2)', () => {
   it('renders loading indicator while authentication is verifying', () => {
@@ -20,11 +28,7 @@ describe('OwnerAuthGuard (SCR-01 & DOC-006 §2)', () => {
       clearUnauthorizedState: vi.fn()
     });
 
-    render(
-      <OwnerAuthGuard>
-        <div>Protected App Content</div>
-      </OwnerAuthGuard>
-    );
+    renderOwnerAuthGuard(<div>Protected App Content</div>);
 
     expect(screen.getByText(/Verifying owner credentials/i)).toBeInTheDocument();
     expect(screen.queryByText(/Protected App Content/i)).not.toBeInTheDocument();
@@ -41,11 +45,7 @@ describe('OwnerAuthGuard (SCR-01 & DOC-006 §2)', () => {
       clearUnauthorizedState: vi.fn()
     });
 
-    render(
-      <OwnerAuthGuard>
-        <div>Protected App Content</div>
-      </OwnerAuthGuard>
-    );
+    renderOwnerAuthGuard(<div>Protected App Content</div>);
 
     expect(screen.getByText(/Unauthorized Access/i)).toBeInTheDocument();
     expect(screen.getByText(/intruder@gmail.com/i)).toBeInTheDocument();
@@ -64,11 +64,7 @@ describe('OwnerAuthGuard (SCR-01 & DOC-006 §2)', () => {
       clearUnauthorizedState: vi.fn()
     });
 
-    render(
-      <OwnerAuthGuard>
-        <div>Protected App Content</div>
-      </OwnerAuthGuard>
-    );
+    renderOwnerAuthGuard(<div>Protected App Content</div>);
 
     expect(screen.getByText(/Sign in with Google/i)).toBeInTheDocument();
     expect(screen.getByText(/vetriwatersolution@gmail.com/i)).toBeInTheDocument();
@@ -86,11 +82,7 @@ describe('OwnerAuthGuard (SCR-01 & DOC-006 §2)', () => {
       clearUnauthorizedState: vi.fn()
     });
 
-    render(
-      <OwnerAuthGuard>
-        <div>Protected Owner Dashboard</div>
-      </OwnerAuthGuard>
-    );
+    renderOwnerAuthGuard(<div>Protected Owner Dashboard</div>);
 
     expect(screen.getByText(/Protected Owner Dashboard/i)).toBeInTheDocument();
   });
@@ -106,11 +98,7 @@ describe('OwnerAuthGuard (SCR-01 & DOC-006 §2)', () => {
       clearUnauthorizedState: vi.fn()
     });
 
-    render(
-      <OwnerAuthGuard>
-        <div>Protected Owner Dashboard</div>
-      </OwnerAuthGuard>
-    );
+    renderOwnerAuthGuard(<div>Protected Owner Dashboard</div>);
 
     expect(screen.getByText(/Unauthorized Access/i)).toBeInTheDocument();
     expect(screen.getByText(/vetriwatersolutions@gmail.com/i)).toBeInTheDocument();
@@ -151,6 +139,56 @@ describe('SiteEntryModal Form (SCR-04, DEC-08, DEC-10, DEC-11, DEC-25)', () => {
     const onlineBtn = screen.getByRole('button', { name: /^Online/i });
     expect(cashBtn).toBeInTheDocument();
     expect(onlineBtn).toBeInTheDocument();
+  });
+
+  it('ignores repeated submits while a site entry is already saving', async () => {
+    let finishSubmit!: () => void;
+    const onSubmit = vi.fn(() => new Promise<void>((resolve) => {
+      finishSubmit = resolve;
+    }));
+    const onClose = vi.fn();
+    const { container } = render(
+      <SiteEntryModal
+        isOpen={true}
+        onClose={onClose}
+        onSubmit={onSubmit}
+      />
+    );
+
+    fireEvent.change(screen.getByPlaceholderText('e.g. Ramesh Kumar'), {
+      target: { value: 'Ramesh Kumar' }
+    });
+    fireEvent.change(screen.getByPlaceholderText('e.g. Anna Nagar, Madurai'), {
+      target: { value: 'Anna Nagar, Madurai' }
+    });
+    fireEvent.change(screen.getByPlaceholderText('e.g. 9842100000'), {
+      target: { value: '9842100000' }
+    });
+    fireEvent.change(screen.getByPlaceholderText('e.g. 10'), {
+      target: { value: '10' }
+    });
+    fireEvent.change(screen.getByPlaceholderText('e.g. 8'), {
+      target: { value: '8' }
+    });
+    fireEvent.change(screen.getByPlaceholderText('e.g. 6'), {
+      target: { value: '6' }
+    });
+    fireEvent.change(screen.getByPlaceholderText('e.g. 3500'), {
+      target: { value: '3500' }
+    });
+    fireEvent.change(screen.getByPlaceholderText('e.g. 1042 or VWS-502'), {
+      target: { value: 'VWS-502' }
+    });
+    fireEvent.click(screen.getByRole('button', { name: /^Cash$/i }));
+
+    const form = container.querySelector('form');
+    expect(form).not.toBeNull();
+    fireEvent.submit(form!);
+    fireEvent.submit(form!);
+
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+    finishSubmit();
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
   });
 });
 
