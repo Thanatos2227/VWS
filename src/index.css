@@ -13,6 +13,10 @@
     --color-text-muted: #64748b;
   }
 
+  html, body, #root, button, input, select, textarea, table, code, kbd, samp, pre {
+    font-family: Calibri;
+  }
+
   body {
     @apply bg-slate-50 text-slate-900 antialiased font-sans min-h-screen selection:bg-sky-500 selection:text-white;
     -webkit-tap-highlight-color: transparent;
