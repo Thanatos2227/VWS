@@ -1,5 +1,9 @@
 
-import { Timestamp } from 'firebase/firestore';
+export interface TimestampLike {
+  seconds: number;
+  nanoseconds: number;
+  toDate(): Date;
+}
 
 export type PredefinedTankType = 'OHT' | 'UG';
 export type TankType = PredefinedTankType | (string & {});
@@ -45,7 +49,9 @@ export interface SiteRecord {
   siteNumber?: number;
   year: number;
   calendarYear?: number;
+  customerId?: string;
   workDate: string;
+  originalServiceDate?: string;
   customerName: string;
   location: string;
   contactNumber: string;
@@ -65,16 +71,16 @@ export interface SiteRecord {
   previousRecordId?: string | null;
   status: RecordStatus;
   isLatestValidVersion: boolean;
-  correctedAt?: Timestamp | Date | null;
+  correctedAt?: TimestampLike | Date | null;
   correctionReason?: string | null;
   
   isDeleted: boolean;
-  deletedAt?: Timestamp | Date | null;
+  deletedAt?: TimestampLike | Date | null;
   deletedBy?: string | null;
-  expiresForPurgeAt?: Timestamp | Date | null;
+  expiresForPurgeAt?: TimestampLike | Date | null;
   
-  createdAt: Timestamp | Date;
-  updatedAt: Timestamp | Date;
+  createdAt: TimestampLike | Date;
+  updatedAt: TimestampLike | Date;
   createdBy?: string;
 }
 
@@ -124,12 +130,12 @@ export interface DailyAccountsRecord {
   revisionsCount: number;
   
   isDeleted?: boolean;
-  deletedAt?: Timestamp | Date | null;
+  deletedAt?: TimestampLike | Date | null;
   deletedBy?: string | null;
-  expiresForPurgeAt?: Timestamp | Date | null;
+  expiresForPurgeAt?: TimestampLike | Date | null;
   
-  createdAt?: Timestamp | Date;
-  updatedAt?: Timestamp | Date;
+  createdAt?: TimestampLike | Date;
+  updatedAt?: TimestampLike | Date;
   createdBy?: string;
 }
 
@@ -137,8 +143,9 @@ export type DailyAccountRecord = DailyAccountsRecord;
 
 export interface AuditLogEntry {
   revisionId: string;
+  revisionNumber?: number;
   entryDate?: string;
-  timestamp: Timestamp | Date;
+  timestamp: TimestampLike | Date;
   modifiedBy: string;
   previousTotals?: {
     officialPaise: number;
@@ -178,23 +185,70 @@ export interface SystemTaskRecord {
   initiatingSource: 'CLOUD_SCHEDULER' | 'CLIENT_WEB' | 'CLIENT_ANDROID' | 'WORKER_INTERNAL';
   initiatorInstanceId: string;
   leaseOwner?: string | null;
-  leaseExpiry?: Timestamp | Date | null;
-  heartbeatAt?: Timestamp | Date | null;
-  createdAt: Timestamp | Date;
-  scheduledFor: Timestamp | Date;
+  leaseExpiry?: TimestampLike | Date | null;
+  heartbeatAt?: TimestampLike | Date | null;
+  createdAt: TimestampLike | Date;
+  scheduledFor: TimestampLike | Date;
   attempts: number;
   maxAttempts: number;
-  nextRetryAt?: Timestamp | Date | null;
+  nextRetryAt?: TimestampLike | Date | null;
   exportVersion?: number | null;
   payloadChecksum?: string | null;
   stagedPayloadUri?: string | null;
   payloadSizeBytes?: number | null;
   driveFileId?: string | null;
+  resumableSessionUri?: string | null;
+  bytesUploaded?: number | null;
   errorClassification?: string | null;
   terminalFailureReason?: string | null;
   lastError?: string | null;
-  updatedAt: Timestamp | Date;
-  completedAt?: Timestamp | Date | null;
+  updatedAt: TimestampLike | Date;
+  completedAt?: TimestampLike | Date | null;
+}
+
+export type BackupStatus =
+  | 'LOCAL_EXPORT'
+  | 'PENDING'
+  | 'UPLOADED_AND_VERIFIED'
+  | 'FAILED'
+  | 'WAITING_REAUTH';
+
+export type BackupExportScope = 'COMPLETE_DATABASE' | 'SELECTED_YEAR_LOCAL_CACHE';
+
+export interface BackupMetadataRecord {
+  id: string;
+  taskId?: string | null;
+  timestamp: TimestampLike | Date;
+  backupType: 'COMPLETE_DATABASE_JSON' | 'TYPE_2_DATABASE_JSON_DUMP';
+  schemaVersion: string;
+  scope: BackupExportScope;
+  exportVersion: number;
+  status: BackupStatus;
+  driveFileId?: string | null;
+  driveFileName?: string | null;
+  remoteChecksumSha256?: string | null;
+  remoteVerified?: boolean;
+  sha256Checksum: string;
+  fileSizeBytes: number;
+  calendarYear: number | null;
+  recordsAudited: {
+    activeSites: number;
+    totalSitesDocs: number;
+    correctionsCount: number;
+    deletedSitesCount: number;
+    customersCount: number;
+    accountsDays: number;
+    auditLogEntriesCount: number;
+    invoicesCount: number;
+    remindersCount: number;
+    systemCountersCount: number;
+    systemTasksCount: number;
+    systemStateCount: number;
+    totalCollectionsPaise: number;
+  };
+  snapshotStartTime: TimestampLike | Date;
+  snapshotEndTime: TimestampLike | Date;
+  errorDetail?: string | null;
 }
 
 export interface CommittedOperationRecord {
@@ -202,17 +256,17 @@ export interface CommittedOperationRecord {
   operationId: string;
   status: 'IN_PROGRESS' | 'COMMITTED' | 'ABORTED_TERMINAL';
   fenceToken: number;
-  leaseExpiresAt: Timestamp | Date;
+  leaseExpiresAt: TimestampLike | Date;
   workerId: string;
-  targetCollection: 'sites' | 'accounts_daily';
+  targetCollection: 'sites' | 'accounts_daily' | 'system_state' | 'service_reminders' | 'invoices';
   committedServerDocId?: string | null;
   committedVersion?: number | null;
-  serverCommittedAt?: Timestamp | Date | null;
+  serverCommittedAt?: TimestampLike | Date | null;
   terminalReason?: string | null;
-  abortedAt?: Timestamp | Date | null;
+  abortedAt?: TimestampLike | Date | null;
   clientDeviceId: string;
-  createdAt: Timestamp | Date;
-  updatedAt: Timestamp | Date;
+  createdAt: TimestampLike | Date;
+  updatedAt: TimestampLike | Date;
 }
 
 export interface MasterWorkbookPointerRecord {
@@ -221,7 +275,129 @@ export interface MasterWorkbookPointerRecord {
   currentExportVersion: number;
   publicationStatus: 'PUBLISHED_TO_ROOT' | 'ROOT_COPY_FAILED';
   checksumSha256: string;
-  updatedAt: Timestamp | Date;
+  updatedAt: TimestampLike | Date;
+}
+
+export interface ServiceReminderStateRecord {
+  reminderId: string;
+  stableSiteId: string;
+  anniversaryYear: number;
+  anniversaryMonth: number;
+  anniversaryNumber: number;
+  originalServiceDate: string;
+  dueDate: string;
+  isRead: boolean;
+  readAt?: TimestampLike | Date | null;
+  popupDismissed: boolean;
+  popupDismissedAt?: TimestampLike | Date | null;
+  updatedAt: TimestampLike | Date;
+  updatedBy?: string;
+}
+
+export interface ServiceReminderItem {
+  reminderId: string;
+  stableSiteId: string;
+  siteId: string;
+  siteYear: number;
+  customerName: string;
+  location: string;
+  contactNumber: string;
+  originalServiceDate: string;
+  dueDate: string;
+  anniversaryYear: number;
+  anniversaryMonth: number;
+  anniversaryNumber: number;
+  displayPeriodStart: string;
+  displayPeriodEnd: string;
+  isRead: boolean;
+  popupDismissed: boolean;
+  site: SiteRecord;
+}
+
+export interface CustomServiceReminderRecord {
+  reminderId: string;
+  customerId?: string | null;
+  siteId?: string | null;
+  title: string;
+  customerName: string;
+  contactNumber: string;
+  location: string;
+  dueDate: string;
+  notes?: string;
+  status: 'PENDING' | 'COMPLETED';
+  completedAt?: TimestampLike | Date | null;
+  createdAt: TimestampLike | Date;
+  updatedAt: TimestampLike | Date;
+}
+
+export interface BusinessBrandingData {
+  businessName: string;
+  brandTagline: string;
+  franchiseLabel: string;
+  serviceAreas: string;
+  phoneNumber: string;
+  servicesList: string[];
+  thankYouMessage: string;
+  authorizedSignatoryLabel: string;
+  logoDataUrl: string | null;
+  signatureDataUrl: string | null;
+}
+
+export interface BusinessBrandingConfig extends BusinessBrandingData {
+  id: 'business_branding';
+  updatedAt?: TimestampLike | Date;
+  updatedBy?: string;
+}
+
+export interface InvoiceLineItem {
+  tankIndex: number;
+  tankType: TankType;
+  description: string;
+  measurements: string;
+  capacityLitres: number;
+  qty: number;
+  ratePaise: number;
+  amountPaise: number;
+}
+
+export interface InvoiceRecord {
+  invoiceId: string;
+  invoiceNumber: string;
+  customerId?: string;
+  stableSiteId: string;
+  siteId: string;
+  siteYear: number;
+  invoiceDate: string;
+  invoiceDateTimeIso: string;
+  customerName: string;
+  customerLocation: string;
+  customerContact: string;
+  paymentMode: PaymentMode;
+  items: InvoiceLineItem[];
+  subtotalPaise: number;
+  discountPaise: number;
+  totalPaise: number;
+  paidPaise: number;
+  duePaise: number;
+  brandingSnapshot: BusinessBrandingData;
+  isDeleted?: boolean;
+  createdAt: TimestampLike | Date;
+  updatedAt: TimestampLike | Date;
+  createdBy?: string;
+}
+
+export interface CustomerRecord {
+  customerId: string;
+  sequenceNumber: number;
+  customerName: string;
+  primaryLocation: string;
+  contactNumber: string;
+  normalizedPhone: string;
+  normalizedName: string;
+  isDeleted?: boolean;
+  createdAt: TimestampLike | Date;
+  updatedAt: TimestampLike | Date;
+  createdBy?: string;
 }
 
 export type ReminderStoredStatus = 'ACTIVE' | 'COMPLETED';

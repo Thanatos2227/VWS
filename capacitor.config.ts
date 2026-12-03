@@ -8,17 +8,18 @@ const config: CapacitorConfig = {
     androidScheme: 'https'
   },
   plugins: {
+    CapacitorSQLite: {
+      androidIsEncryption: false,
+      androidBiometric: {
+        biometricAuth: false
+      }
+    },
     SplashScreen: {
       launchShowDuration: 1500,
       backgroundColor: '#0284c7',
       showSpinner: true,
       androidSpinnerStyle: 'large',
       spinnerColor: '#ffffff'
-    },
-    GoogleAuth: {
-      scopes: ['profile', 'email'],
-      serverClientId: '820277889521-3cojmn8vtjuo53ocp581mtpgssej2cq5.apps.googleusercontent.com',
-      forceCodeForRefreshToken: true
     }
   }
 };

@@ -1,7 +1,10 @@
 
 export function toPaise(rupees: number): number {
   if (!Number.isFinite(rupees)) return 0;
-  return Math.round(rupees * 100);
+  // Normalize binary float representation before rounding (e.g. 1.005 * 100 === 100.49999999999999 -> 101)
+  const scaled = Number((rupees * 100).toFixed(4));
+  const rounded = Math.round(scaled);
+  return Object.is(rounded, -0) ? 0 : rounded;
 }
 
 export function toRupees(paise: number): number {
@@ -24,6 +27,9 @@ export function calculateFinalValue(billValue: number, discount: number = 0): {
   isValid: boolean;
   error?: string;
 } {
+  if (!Number.isFinite(billValue) || !Number.isFinite(discount)) {
+    return { finalValue: 0, isValid: false, error: 'Bill value and discount must be valid finite numbers.' };
+  }
   if (billValue < 0) {
     return { finalValue: 0, isValid: false, error: 'Bill value cannot be negative.' };
   }
@@ -36,6 +42,9 @@ export function calculateFinalValue(billValue: number, discount: number = 0): {
 
   const billPaise = toPaise(billValue);
   const discountPaise = toPaise(discount);
+  if (!Number.isSafeInteger(billPaise) || !Number.isSafeInteger(discountPaise)) {
+    return { finalValue: 0, isValid: false, error: 'Amount exceeds safe numeric precision bounds.' };
+  }
   const finalPaise = billPaise - discountPaise;
 
   return {

@@ -1,8 +1,6 @@
 
 import { TankType, PaymentMode, ExpenseCategory } from '../types/database';
 
-export const AUTHORIZED_OWNER_EMAIL = 'vetriwatersolution@gmail.com';
-
 export const TANK_TYPES: readonly TankType[] = ['OHT', 'UG'] as const;
 
 export const TANK_TYPE_LABELS: Record<TankType, string> = {
@@ -34,7 +32,3 @@ export const EXPENSE_CATEGORY_LABELS: Record<ExpenseCategory, string> = {
 };
 
 export const RECYCLE_BIN_RETENTION_DAYS = 30;
-
-export const GOOGLE_DRIVE_ROOT_FOLDER = 'Vetri Water Solutions';
-export const GOOGLE_DRIVE_BACKUPS_FOLDER = 'Backups';
-export const GOOGLE_DRIVE_DATABASE_BACKUPS_FOLDER = 'Database_Backups';

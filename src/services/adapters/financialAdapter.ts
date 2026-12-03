@@ -1,14 +1,70 @@
 
 import { toPaise, calculateFinalValue } from '../../utils/money';
 import { calculateTankCapacityLitres } from '../../utils/tank';
-import { 
-  CommitSiteJobPayload, 
-  CommitSiteCorrectionPayload, 
-  CommitDailyAccountsPayload 
-} from '../api/callableClient';
+
+export interface CommitSiteJobPayload {
+  idempotencyKey: string;
+  clientDeviceId: string;
+  workDate: string;
+  customerId?: string;
+  customerName: string;
+  location: string;
+  contactNumber: string;
+  googleLocation?: string;
+  billNumber: string;
+  paymentMode: 'Cash' | 'Online';
+  billValuePaise: number;
+  discountPaise: number;
+  finalValuePaise: number;
+  tanks: Array<{
+    tankType: 'OHT' | 'UG';
+    length: number;
+    breadth: number;
+    height: number;
+    capacityLitres: number;
+  }>;
+}
+
+export interface CommitSiteCorrectionPayload extends CommitSiteJobPayload {
+  previousRecordId: string;
+  expectedPreviousVersion: number;
+  correctionReason?: string;
+}
+
+export interface CommitDailyAccountsPayload {
+  idempotencyKey: string;
+  clientDeviceId: string;
+  entryDate: string;
+  official: {
+    refreshmentPaise: number;
+    transportPaise: number;
+    sparesHOPaise: number;
+    staffAttendanceCount: number;
+    staffAttendanceExpensePaise: number;
+    staffSalaryPaise: number;
+    salaryEntries?: Array<{
+      id: string;
+      staffName: string;
+      amountPaise: number;
+      notes?: string;
+    }>;
+    notes?: string;
+  };
+  personal: {
+    transportPaise: number;
+    refreshmentPaise: number;
+    groceriesVegMilkPaise: number;
+    lunchDinnerPaise: number;
+    otherPaise: number;
+    notes?: string;
+  };
+  auditReason?: string;
+}
 
 export interface SiteFormInput {
+  idempotencyKey?: string;
   workDate: string;
+  customerId?: string;
   customerName: string;
   location: string;
   contactNumber: string;
@@ -64,6 +120,7 @@ export function adaptSiteFormToJobPayload(
     idempotencyKey,
     clientDeviceId,
     workDate: data.workDate,
+    customerId: data.customerId?.trim() || undefined,
     customerName: data.customerName.trim(),
     location: data.location.trim(),
     contactNumber: data.contactNumber.trim(),

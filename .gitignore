@@ -11,6 +11,9 @@ functions/lib/
 *.tsbuildinfo
 
 # Local Environment Variables & Secrets
+.env
+.env.*
+!.env.example
 
 # Ephemeral Generated Security Rules (firestore.rules.template is the single source in Git)
 

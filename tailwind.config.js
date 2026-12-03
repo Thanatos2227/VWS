@@ -10,6 +10,9 @@ export default {
       mono: ['Calibri'],
     },
     extend: {
+      fontFamily: {
+        sans: ['Calibri', 'Carlito', 'Segoe UI', 'Arial', 'sans-serif'],
+      },
       colors: {
         vws: {
           navy: '#1B365D',

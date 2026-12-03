@@ -1,8 +1,23 @@
 
+<<<<<<< HEAD
+import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { Capacitor } from '@capacitor/core';
+import { Geolocation } from '@capacitor/geolocation';
+import { SiteRecord } from '../../types/database';
+import { SiteFormData } from '../../services/siteService';
+import {
+  generateOperationIdempotencyKey
+} from '../../utils/idempotency';
+import {
+  CustomerDirectoryEntry,
+  findPotentialCustomerMatches
+} from '../../services/customerService';
+=======
 import React, { useState, useEffect, useRef } from 'react';
 import { SiteRecord } from '../../types/database';
 import { SiteFormData } from '../../services/siteService';
 import { getLocalDateString } from '../../services/reminderService';
+>>>>>>> origin/master
 import { calculateTankCapacityLitres } from '../../utils/tank';
 import { calculateFinalValue, toPaise, toRupees, checkFinancialWarningCeilings, formatIndianRupees } from '../../utils/money';
 import { 
@@ -14,7 +29,10 @@ import {
   AlertTriangle, 
   CheckCircle2, 
   Loader2,
-  Droplets
+  Droplets,
+  Search,
+  UserCheck,
+  Lock
 } from 'lucide-react';
 
 export interface SiteCustomerPrefill {
@@ -29,7 +47,11 @@ interface SiteEntryModalProps {
   onClose: () => void;
   onSubmit: (formData: SiteFormData) => Promise<void>;
   existingRecord?: SiteRecord | null;
+<<<<<<< HEAD
+  customerDirectory?: CustomerDirectoryEntry[];
+=======
   prefillCustomer?: SiteCustomerPrefill | null;
+>>>>>>> origin/master
 }
 
 export const SiteEntryModal: React.FC<SiteEntryModalProps> = ({
@@ -37,11 +59,22 @@ export const SiteEntryModal: React.FC<SiteEntryModalProps> = ({
   onClose,
   onSubmit,
   existingRecord,
+<<<<<<< HEAD
+  customerDirectory = []
+}) => {
+  const isCorrection = Boolean(existingRecord);
+
+  const [workDate, setWorkDate] = useState<string>(new Date().toISOString().slice(0, 10));
+  const [linkedCustomerId, setLinkedCustomerId] = useState<string>('');
+  const [customerSearch, setCustomerSearch] = useState<string>('');
+  const [duplicateIgnored, setDuplicateIgnored] = useState<boolean>(false);
+=======
   prefillCustomer
 }) => {
   const isCorrection = Boolean(existingRecord);
 
   const [workDate, setWorkDate] = useState<string>(getLocalDateString());
+>>>>>>> origin/master
   const [customerName, setCustomerName] = useState<string>('');
   const [location, setLocation] = useState<string>('');
   const [contactNumber, setContactNumber] = useState<string>('');
@@ -66,10 +99,15 @@ export const SiteEntryModal: React.FC<SiteEntryModalProps> = ({
   const [capturingGps, setCapturingGps] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [warningMessage, setWarningMessage] = useState<string | null>(null);
+  const pendingIdempotencyKeyRef = useRef<string | null>(null);
+  const errorBannerRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (existingRecord) {
       setWorkDate(existingRecord.workDate);
+      setLinkedCustomerId(existingRecord.customerId || '');
+      setCustomerSearch('');
+      setDuplicateIgnored(false);
       setCustomerName(existingRecord.customerName);
       setLocation(existingRecord.location);
       setContactNumber(existingRecord.contactNumber);
@@ -89,11 +127,22 @@ export const SiteEntryModal: React.FC<SiteEntryModalProps> = ({
         }))
       );
     } else {
+<<<<<<< HEAD
+      setWorkDate(new Date().toISOString().slice(0, 10));
+      setLinkedCustomerId('');
+      setCustomerSearch('');
+      setDuplicateIgnored(false);
+      setCustomerName('');
+      setLocation('');
+      setContactNumber('');
+      setGoogleLocation('');
+=======
       setWorkDate(getLocalDateString());
       setCustomerName(prefillCustomer?.customerName || '');
       setLocation(prefillCustomer?.location || '');
       setContactNumber(prefillCustomer?.contactNumber || '');
       setGoogleLocation(prefillCustomer?.googleLocation || '');
+>>>>>>> origin/master
       setBillNumber('');
       setPaymentMode('');
       setBillValue('');
@@ -103,12 +152,74 @@ export const SiteEntryModal: React.FC<SiteEntryModalProps> = ({
     }
     setErrorMessage(null);
     setWarningMessage(null);
+<<<<<<< HEAD
+    pendingIdempotencyKeyRef.current = null;
+  }, [existingRecord, isOpen]);
+=======
   }, [existingRecord, prefillCustomer, isOpen]);
+>>>>>>> origin/master
+
+  const searchableCustomerMatches = useMemo(() => {
+    const q = customerSearch.trim().toLowerCase();
+    if (!q || isCorrection || customerDirectory.length === 0) return [];
+    return customerDirectory
+      .filter(
+        (c) =>
+          c.customerId.toLowerCase().includes(q) ||
+          c.customerName.toLowerCase().includes(q) ||
+          c.contactNumber.toLowerCase().includes(q)
+      )
+      .slice(0, 5);
+  }, [customerSearch, isCorrection, customerDirectory]);
+
+  const potentialDuplicateMatches = useMemo(() => {
+    if (isCorrection || linkedCustomerId || duplicateIgnored) return [];
+    return findPotentialCustomerMatches(customerDirectory, customerName, contactNumber).slice(0, 3);
+  }, [isCorrection, linkedCustomerId, duplicateIgnored, customerDirectory, customerName, contactNumber]);
+
+  const handleLinkExistingCustomer = (entry: CustomerDirectoryEntry) => {
+    setLinkedCustomerId(entry.customerId);
+    setCustomerName(entry.customerName);
+    setContactNumber(entry.contactNumber);
+    if (!location.trim()) {
+      setLocation(entry.primaryLocation);
+    }
+    setCustomerSearch('');
+    setDuplicateIgnored(false);
+  };
 
   if (!isOpen) return null;
 
   const numericBill = Number(billValue) || 0;
   const numericDiscount = Number(discount) || 0;
+  const isFormDirty =
+    Boolean(
+      !existingRecord &&
+        (customerName.trim() ||
+          location.trim() ||
+          contactNumber.trim() ||
+          billNumber.trim() ||
+          billValue !== '' ||
+          paymentMode !== '')
+    ) ||
+    Boolean(
+      existingRecord &&
+        (customerName.trim() !== existingRecord.customerName ||
+          location.trim() !== existingRecord.location ||
+          contactNumber.trim() !== existingRecord.contactNumber ||
+          billNumber.trim() !== existingRecord.billNumber ||
+          paymentMode !== existingRecord.paymentMode ||
+          toPaise(numericBill) !== existingRecord.billValuePaise ||
+          toPaise(numericDiscount) !== existingRecord.discountPaise)
+    );
+
+  const handleRequestClose = () => {
+    if (saving) return;
+    if (isFormDirty && !confirm('Discard unsaved site entry changes?')) {
+      return;
+    }
+    onClose();
+  };
   const billPaise = toPaise(numericBill);
   const discountPaise = toPaise(numericDiscount);
   const finalPaise = calculateFinalValue(billPaise, discountPaise).finalValue;
@@ -137,26 +248,46 @@ export const SiteEntryModal: React.FC<SiteEntryModalProps> = ({
     setTanks(updated);
   };
 
-  const handleCaptureGps = () => {
-    if (!navigator.geolocation) {
-      alert('Geolocation is not supported by your browser.');
-      return;
-    }
+  const handleCaptureGps = async () => {
     setCapturingGps(true);
-    navigator.geolocation.getCurrentPosition(
-      (position) => {
+    try {
+      if (Capacitor.isNativePlatform()) {
+        const perms = await Geolocation.checkPermissions();
+        if (perms.location !== 'granted') {
+          await Geolocation.requestPermissions();
+        }
+        const position = await Geolocation.getCurrentPosition({
+          enableHighAccuracy: true,
+          timeout: 10000
+        });
         const { latitude, longitude } = position.coords;
-        const mapsUrl = `https://www.google.com/maps?q=${latitude},${longitude}`;
-        setGoogleLocation(mapsUrl);
+        setGoogleLocation(`https://www.google.com/maps?q=${latitude},${longitude}`);
         setCapturingGps(false);
-      },
-      (error) => {
-        console.warn('Geolocation capture failed or denied:', error.message);
+        return;
+      }
+      if (!navigator.geolocation) {
+        alert('Geolocation is not supported by your browser.');
         setCapturingGps(false);
-        alert('Could not capture GPS coordinates. You can paste a Google Maps link manually.');
-      },
-      { timeout: 10000, enableHighAccuracy: true }
-    );
+        return;
+      }
+      navigator.geolocation.getCurrentPosition(
+        (position) => {
+          const { latitude, longitude } = position.coords;
+          setGoogleLocation(`https://www.google.com/maps?q=${latitude},${longitude}`);
+          setCapturingGps(false);
+        },
+        (error) => {
+          console.warn('Geolocation capture failed or denied:', error.message);
+          setCapturingGps(false);
+          alert('Could not capture GPS coordinates. You can paste a Google Maps link manually.');
+        },
+        { timeout: 10000, enableHighAccuracy: true }
+      );
+    } catch (err) {
+      console.warn('Native geolocation failed:', err);
+      setCapturingGps(false);
+      alert('Could not capture GPS coordinates. You can paste a Google Maps link manually.');
+    }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -215,8 +346,17 @@ export const SiteEntryModal: React.FC<SiteEntryModalProps> = ({
     savingRef.current = true;
     setSaving(true);
     try {
+      if (!pendingIdempotencyKeyRef.current) {
+        pendingIdempotencyKeyRef.current = generateOperationIdempotencyKey(
+          isCorrection ? 'SITE_CORRECT' : 'SITE_CREATE',
+          isCorrection ? `${existingRecord!.id}_v${existingRecord!.version + 1}` : billNumber.trim()
+        );
+      }
+
       const formData: SiteFormData = {
+        idempotencyKey: pendingIdempotencyKeyRef.current,
         workDate,
+        customerId: linkedCustomerId || undefined,
         customerName,
         location,
         contactNumber,
@@ -235,10 +375,12 @@ export const SiteEntryModal: React.FC<SiteEntryModalProps> = ({
       };
 
       await onSubmit(formData);
+      pendingIdempotencyKeyRef.current = null;
       onClose();
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Failed to save site entry.';
+      const msg = err instanceof Error ? err.message : 'Unexpected error while saving site entry.';
       setErrorMessage(msg);
+      errorBannerRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
     } finally {
       savingRef.current = false;
       setSaving(false);
@@ -246,6 +388,18 @@ export const SiteEntryModal: React.FC<SiteEntryModalProps> = ({
   };
 
   return (
+<<<<<<< HEAD
+    <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-2.5 sm:p-4 pt-[max(0.75rem,env(safe-area-inset-top))] pb-[max(0.75rem,env(safe-area-inset-bottom))] overflow-y-auto">
+      <div className="bg-white rounded-2xl sm:rounded-3xl w-full max-w-2xl max-h-[92dvh] flex flex-col shadow-2xl border border-slate-200">
+        
+        <div className="px-4 py-3 sm:px-6 sm:py-4 border-b border-slate-100 flex items-center justify-between gap-2">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <div className="w-7 h-7 sm:w-8 sm:h-8 shrink-0 rounded-lg bg-sky-100 text-sky-700 flex items-center justify-center">
+                <Droplets className="w-4 h-4" />
+              </div>
+              <h2 className="text-base sm:text-lg font-bold text-slate-900 truncate">
+=======
     <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
       <div className="bg-white rounded-2xl sm:rounded-3xl w-full max-w-2xl max-h-[92vh] flex flex-col shadow-2xl border border-slate-200">
         
@@ -256,31 +410,49 @@ export const SiteEntryModal: React.FC<SiteEntryModalProps> = ({
                 <Droplets className="w-4 h-4" />
               </div>
               <h2 className="min-w-0 text-base sm:text-lg font-bold text-slate-900 leading-tight">
+>>>>>>> origin/master
                 {isCorrection 
                   ? `Correct Site Record (v${existingRecord!.version + 1})` 
                   : 'New Customer Site Entry'}
               </h2>
             </div>
-            <p className="text-xs text-slate-500 mt-0.5">
+            <p className="text-[11px] sm:text-xs text-slate-500 mt-0.5">
               {isCorrection 
                 ? 'Creates a linked, non-destructive correction version in the immutable ledger.' 
                 : 'Enter customer water tank cleaning and billing information.'}
             </p>
           </div>
           <button
+<<<<<<< HEAD
+            type="button"
+            onClick={handleRequestClose}
+            aria-label="Close modal"
+            className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg transition-colors shrink-0"
+=======
             onClick={onClose}
             className="shrink-0 p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg transition-colors"
+>>>>>>> origin/master
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
+<<<<<<< HEAD
+        <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-4 sm:space-y-6">
+=======
         <form onSubmit={handleSubmit} className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6 space-y-6">
+>>>>>>> origin/master
           
           {errorMessage && (
-            <div className="p-3 bg-red-50 text-red-700 text-xs rounded-xl border border-red-200 flex items-center gap-2">
-              <AlertTriangle className="w-4 h-4 shrink-0 text-red-600" />
-              <span>{errorMessage}</span>
+            <div
+              ref={errorBannerRef}
+              role="alert"
+              className="p-3 bg-red-50 text-red-700 text-xs rounded-xl border border-red-200 flex items-center justify-between gap-2"
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <AlertTriangle className="w-4 h-4 shrink-0 text-red-600" />
+                <span>{errorMessage}</span>
+              </div>
             </div>
           )}
 
@@ -304,6 +476,113 @@ export const SiteEntryModal: React.FC<SiteEntryModalProps> = ({
             <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400 mb-3">
               1. Customer & Location Details
             </h3>
+
+            {isCorrection ? (
+              <div className="mb-3 px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl flex items-center justify-between gap-2 text-xs">
+                <span className="text-slate-600 font-semibold inline-flex items-center gap-1.5">
+                  <Lock className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                  <span>Permanent Customer ID (Immutable):</span>
+                </span>
+                <span className="font-mono font-bold text-sky-800 bg-sky-50 border border-sky-200 px-2 py-0.5 rounded">
+                  {existingRecord?.customerId || 'Assigned via migration'}
+                </span>
+              </div>
+            ) : linkedCustomerId ? (
+              <div className="mb-3 px-3 py-2.5 bg-sky-50 border border-sky-200 rounded-xl flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="flex items-center gap-2 min-w-0">
+                  <UserCheck className="w-4 h-4 text-sky-700 shrink-0" />
+                  <div className="min-w-0">
+                    <span className="font-bold text-sky-900">Linked Existing Customer: </span>
+                    <span className="font-mono font-bold text-sky-800">{linkedCustomerId}</span>
+                    <span className="text-sky-700 ml-1.5">({customerName})</span>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setLinkedCustomerId('')}
+                  className="px-2 py-1 bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 rounded-lg font-bold text-[11px]"
+                >
+                  Unlink / New Customer
+                </button>
+              </div>
+            ) : customerDirectory.length > 0 ? (
+              <div className="mb-3 bg-slate-50 border border-slate-200 rounded-xl p-2.5 space-y-2">
+                <label className="block text-[11px] font-bold text-slate-700">
+                  Adding another site for an existing customer? Search by Customer ID, Name, or Mobile:
+                </label>
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2.5" />
+                  <input
+                    type="text"
+                    placeholder="e.g. VWS-CUS-000001 or customer name or phone..."
+                    value={customerSearch}
+                    onChange={(e) => setCustomerSearch(e.target.value)}
+                    className="w-full pl-8 pr-3 py-1.5 bg-white border border-slate-200 rounded-lg text-xs focus:border-sky-500 outline-none"
+                  />
+                </div>
+                {searchableCustomerMatches.length > 0 && (
+                  <div className="divide-y divide-slate-100 bg-white border border-slate-200 rounded-lg overflow-hidden">
+                    {searchableCustomerMatches.map((entry) => (
+                      <button
+                        key={entry.customerId}
+                        type="button"
+                        onClick={() => handleLinkExistingCustomer(entry)}
+                        className="w-full px-3 py-2 text-left hover:bg-sky-50 transition-colors flex items-center justify-between gap-2 text-xs"
+                      >
+                        <div className="min-w-0">
+                          <div className="font-bold text-slate-900 truncate">
+                            {entry.customerName}{' '}
+                            <span className="font-mono text-[10px] font-bold text-sky-700 ml-1">
+                              {entry.customerId}
+                            </span>
+                          </div>
+                          <div className="text-[11px] text-slate-500 truncate">
+                            {entry.contactNumber} • {entry.primaryLocation}
+                          </div>
+                        </div>
+                        <span className="px-2 py-0.5 rounded bg-sky-100 text-sky-800 font-bold text-[10px] shrink-0">
+                          Link ({entry.siteCount} {entry.siteCount === 1 ? 'Site' : 'Sites'})
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            ) : null}
+
+            {potentialDuplicateMatches.length > 0 && (
+              <div className="mb-3 p-2.5 bg-amber-50 border border-amber-200 rounded-xl text-xs space-y-2">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="font-bold text-amber-900 flex items-center gap-1.5">
+                    <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-amber-600" />
+                    <span>Existing customer profile found matching this name or mobile:</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setDuplicateIgnored(true)}
+                    className="text-[11px] font-semibold text-amber-700 hover:underline shrink-0"
+                  >
+                    Create Separate ID Anyway
+                  </button>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {potentialDuplicateMatches.map((match) => (
+                    <button
+                      key={match.customerId}
+                      type="button"
+                      onClick={() => handleLinkExistingCustomer(match)}
+                      className="px-2.5 py-1 bg-white hover:bg-sky-50 border border-amber-300 rounded-lg text-[11px] font-bold text-slate-800 inline-flex items-center gap-1.5"
+                    >
+                      <UserCheck className="w-3.5 h-3.5 text-sky-700" />
+                      <span>
+                        Use {match.customerId} ({match.customerName})
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               
               <div>
@@ -427,20 +706,20 @@ export const SiteEntryModal: React.FC<SiteEntryModalProps> = ({
                 return (
                   <div 
                     key={idx} 
-                    className="p-3.5 bg-slate-50 border border-slate-200 rounded-2xl space-y-3"
+                    className="p-3 sm:p-3.5 bg-slate-50 border border-slate-200 rounded-2xl space-y-3"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="text-xs font-bold text-slate-700">
                         Tank #{idx + 1}
                       </span>
                       
-                      <div className="flex items-center bg-white border border-slate-200 rounded-lg p-0.5 shadow-2xs">
+                      <div className="flex items-center bg-white border border-slate-200 rounded-lg p-0.5 shadow-sm">
                         <button
                           type="button"
                           onClick={() => handleTankChange(idx, 'tankType', 'OHT')}
                           className={`px-2 sm:px-3 py-1 rounded text-[11px] sm:text-xs font-bold transition-colors ${
                             tank.tankType === 'OHT' 
-                              ? 'bg-sky-600 text-white shadow-2xs' 
+                              ? 'bg-sky-600 text-white shadow-sm' 
                               : 'text-slate-600 hover:text-slate-900'
                           }`}
                         >
@@ -451,7 +730,7 @@ export const SiteEntryModal: React.FC<SiteEntryModalProps> = ({
                           onClick={() => handleTankChange(idx, 'tankType', 'UG')}
                           className={`px-2 sm:px-3 py-1 rounded text-[11px] sm:text-xs font-bold transition-colors ${
                             tank.tankType === 'UG' 
-                              ? 'bg-sky-600 text-white shadow-2xs' 
+                              ? 'bg-sky-600 text-white shadow-sm' 
                               : 'text-slate-600 hover:text-slate-900'
                           }`}
                         >
@@ -472,7 +751,11 @@ export const SiteEntryModal: React.FC<SiteEntryModalProps> = ({
                     </div>
 
                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center">
+<<<<<<< HEAD
+                      <div>
+=======
                       <div className="min-w-0">
+>>>>>>> origin/master
                         <label className="block text-[10px] font-bold text-slate-500 uppercase mb-0.5">
                           L (ft) *
                         </label>
@@ -667,10 +950,14 @@ export const SiteEntryModal: React.FC<SiteEntryModalProps> = ({
 
         </form>
 
+<<<<<<< HEAD
+        <div className="px-4 py-3 sm:px-6 sm:py-4 bg-slate-50 border-t border-slate-100 rounded-b-2xl sm:rounded-b-3xl flex items-center justify-end gap-2">
+=======
         <div className="px-4 sm:px-6 py-3 sm:py-4 bg-slate-50 border-t border-slate-100 rounded-b-2xl sm:rounded-b-3xl flex flex-col-reverse sm:flex-row items-stretch sm:items-center justify-end gap-2">
+>>>>>>> origin/master
           <button
             type="button"
-            onClick={onClose}
+            onClick={handleRequestClose}
             disabled={saving}
             className="w-full sm:w-auto px-4 py-2.5 text-xs font-bold text-slate-600 hover:bg-slate-200/80 rounded-xl transition-colors"
           >

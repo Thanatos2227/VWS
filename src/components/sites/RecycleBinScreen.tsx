@@ -43,30 +43,30 @@ export const RecycleBinScreen: React.FC<RecycleBinScreenProps> = ({
   };
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-3.5 sm:space-y-5 min-w-0">
       
-      <div className="bg-white rounded-3xl p-5 border border-slate-200 shadow-xs flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2">
-            <div className="w-8 h-8 rounded-lg bg-red-100 text-red-700 flex items-center justify-center font-bold">
+      <div className="bg-white rounded-2xl sm:rounded-3xl p-3.5 sm:p-5 border border-slate-200 shadow-sm flex flex-col md:flex-row items-start md:items-center justify-between gap-3 sm:gap-4">
+        <div className="w-full md:w-auto min-w-0">
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="w-8 h-8 shrink-0 rounded-lg bg-red-100 text-red-700 flex items-center justify-center font-bold">
               <Trash2 className="w-4 h-4" />
             </div>
-            <h1 className="text-xl font-black text-slate-900">
+            <h1 className="text-base sm:text-xl font-black text-slate-900 leading-snug break-words min-w-0">
               30-Day Recycle Bin
             </h1>
           </div>
-          <p className="text-xs text-slate-500 mt-1">
+          <p className="text-[11px] sm:text-xs text-slate-500 mt-1 break-words">
             Soft-deleted customer site records are held securely here for 30 days before permanent purging.
           </p>
         </div>
 
-        <div className="px-3 py-1.5 bg-amber-50 border border-amber-200 rounded-xl text-xs font-bold text-amber-800 flex items-center gap-1.5">
+        <div className="px-3 py-1.5 bg-amber-50 border border-amber-200 rounded-xl text-xs font-bold text-amber-800 flex items-center gap-1.5 shrink-0">
           <Clock className="w-4 h-4 text-amber-600 shrink-0" />
           <span>{deletedSites.length} Items Pending Purge</span>
         </div>
       </div>
 
-      <div className="bg-white rounded-3xl border border-slate-200 shadow-xs overflow-hidden">
+      <div className="bg-white rounded-2xl sm:rounded-3xl border border-slate-200 shadow-sm overflow-hidden">
         {deletedSites.length === 0 ? (
           <div className="py-16 text-center text-slate-400 text-xs sm:text-sm">
             <CheckCircle2 className="w-8 h-8 text-slate-300 mx-auto mb-2" />
@@ -96,9 +96,9 @@ export const RecycleBinScreen: React.FC<RecycleBinScreenProps> = ({
                   key={site.id} 
                   className="p-4 sm:p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 hover:bg-slate-50/60 transition-colors"
                 >
-                  <div className="space-y-1">
-                    <div className="flex items-center gap-2">
-                      <span className="font-bold text-slate-900 text-sm sm:text-base">
+                  <div className="space-y-1 min-w-0">
+                    <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+                      <span className="font-bold text-slate-900 text-sm sm:text-base break-words">
                         {site.customerName}
                       </span>
                       <span className="font-mono text-xs text-slate-500 font-semibold">
@@ -116,8 +116,8 @@ export const RecycleBinScreen: React.FC<RecycleBinScreenProps> = ({
                       <span>Amount: <strong className="text-emerald-700">{formatIndianRupees(finalRupees)}</strong></span>
                     </div>
 
-                    <div className="text-[11px] text-amber-700 flex items-center gap-1.5 pt-1">
-                      <AlertTriangle className="w-3.5 h-3.5" />
+                    <div className="text-[11px] text-amber-700 flex items-start sm:items-center gap-1.5 pt-1">
+                      <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5 sm:mt-0" />
                       <span>Deleted on {deletedDateStr} by {site.deletedBy || 'Owner'} • <strong>{daysRemaining} days remaining</strong> before purge</span>
                     </div>
                   </div>
@@ -125,7 +125,7 @@ export const RecycleBinScreen: React.FC<RecycleBinScreenProps> = ({
                   <button
                     onClick={() => handleRestore(site)}
                     disabled={restoringId === site.id}
-                    className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 disabled:opacity-50 text-white text-xs font-bold rounded-xl transition-all shadow-sm flex items-center gap-1.5 shrink-0"
+                    className="w-full sm:w-auto px-4 py-2 bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 disabled:opacity-50 text-white text-xs font-bold rounded-xl transition-all shadow-sm flex items-center justify-center gap-1.5 shrink-0"
                   >
                     {restoringId === site.id ? (
                       <>
