@@ -2,6 +2,22 @@
 @tailwind components;
 @tailwind utilities;
 
+@font-face {
+  font-family: 'Calibri';
+  src: url('/fonts/calibri.ttf') format('truetype');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Calibri';
+  src: url('/fonts/calibrib.ttf') format('truetype');
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+
 @layer base {
   :root {
     --color-primary: #0284c7;
@@ -13,9 +29,32 @@
     --color-text-muted: #64748b;
   }
 
+  html {
+    min-height: 100vh;
+    min-height: 100dvh;
+    overflow-x: clip;
+    max-width: 100%;
+  }
+
   body {
-    @apply bg-slate-50 text-slate-900 antialiased font-sans min-h-screen selection:bg-sky-500 selection:text-white;
+    @apply bg-slate-50 text-slate-900 antialiased font-sans selection:bg-sky-500 selection:text-white;
+    font-family: 'Calibri', 'Carlito', 'Segoe UI', Arial, sans-serif;
+    min-height: 100vh;
+    min-height: 100dvh;
+    overflow-x: clip;
+    max-width: 100%;
     -webkit-tap-highlight-color: transparent;
+  }
+
+  @media print {
+    header,
+    #vws-navigation-drawer,
+    #vws-notification-panel {
+      display: none !important;
+    }
+    body {
+      background: #ffffff !important;
+    }
   }
 
   input, select, textarea, button {

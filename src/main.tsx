@@ -1,7 +1,6 @@
-
 import React from 'react';
 import ReactDOM from 'react-dom/client';
-import App from './App';
+import StandaloneAppShell from './components/standalone/StandaloneAppShell';
 import './index.css';
 
 const rootElement = document.getElementById('root');
@@ -11,7 +10,6 @@ if (!rootElement) {
 
 ReactDOM.createRoot(rootElement).render(
   <React.StrictMode>
-    <App />
+    <StandaloneAppShell />
   </React.StrictMode>
 );
-

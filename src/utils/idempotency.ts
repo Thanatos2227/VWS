@@ -1,54 +1,4 @@
-
-export const SYSTEM_TASK_IDEMP_REGEX = /^IDEMP_[A-Za-z0-9_.-]+$/;
-export const SYSTEM_TASK_ID_REGEX = /^TASK_[A-Za-z0-9_.-]+$/;
-
 export const BUSINESS_OP_IDEMP_REGEX = /^OP_IDEMP_[A-Za-z0-9_.-]+$/;
-
-export function generateDailyBackupTaskId(dateStr: string): string {
-  return `TASK_SCHEDULED_DAILY_BACKUP_${dateStr}`;
-}
-
-export function generateDailyBackupIdempKey(dateStr: string): string {
-  return `IDEMP_SCHEDULED_DAILY_BACKUP_${dateStr}`;
-}
-
-export function generateDatabaseJsonDumpTaskId(dateStr: string): string {
-  return `TASK_DATABASE_JSON_DUMP_${dateStr}`;
-}
-
-export function generateDatabaseJsonDumpIdempKey(dateStr: string): string {
-  return `IDEMP_DATABASE_JSON_DUMP_${dateStr}`;
-}
-
-export function generateManualExportTaskId(deviceId: string, calendarYear: number, payloadSha256: string): string {
-  return `TASK_CLIENT_MANUAL_EXPORT_${deviceId}_${calendarYear}_${payloadSha256}`;
-}
-
-export function generateManualExportIdempKey(deviceId: string, calendarYear: number, payloadSha256: string): string {
-  return `IDEMP_CLIENT_MANUAL_EXPORT_${deviceId}_${calendarYear}_${payloadSha256}`;
-}
-
-export function generateResumableUploadTaskId(sourceTaskId: string, chunkIndex: number): string {
-  return `TASK_DRIVE_RESUMABLE_UPLOAD_${sourceTaskId}_${chunkIndex}`;
-}
-
-export function generateResumableUploadIdempKey(sourceTaskId: string, chunkIndex: number): string {
-  return `IDEMP_DRIVE_RESUMABLE_UPLOAD_${sourceTaskId}_${chunkIndex}`;
-}
-
-export function generateMetadataAuditTaskId(dateStr: string): string {
-  return `TASK_METADATA_AUDIT_${dateStr}`;
-}
-
-export function generateMetadataAuditIdempKey(dateStr: string): string {
-  return `IDEMP_METADATA_AUDIT_${dateStr}`;
-}
-
-export function validateSystemTaskIdempPair(taskId: string, idempotencyKey: string): boolean {
-  if (!SYSTEM_TASK_ID_REGEX.test(taskId)) return false;
-  if (!SYSTEM_TASK_IDEMP_REGEX.test(idempotencyKey)) return false;
-  return idempotencyKey === `IDEMP_${taskId.substring(5)}`;
-}
 
 export interface OperationIdempParams {
   deviceId: string;
@@ -67,3 +17,46 @@ export function validateOperationIdempKeySyntax(key: string): boolean {
   return BUSINESS_OP_IDEMP_REGEX.test(key);
 }
 
+export function generateOperationIdempotencyKey(actionPrefix: string, uniqueSeed: string): string {
+  const cleanSeed = uniqueSeed.replace(/[^A-Za-z0-9_.-]/g, '_');
+  const timestamp = Date.now();
+  const rand = Math.random().toString(36).substring(2, 8);
+  return `OP_IDEMP_${actionPrefix.toUpperCase()}_${cleanSeed}_${timestamp}_${rand}`;
+}
+
+function fnv1aHex(input: string): string {
+  let hash = 2166136261;
+  for (let i = 0; i < input.length; i++) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return (hash >>> 0).toString(16).padStart(8, '0');
+}
+
+export function generateDeterministicOperationKey(
+  actionPrefix: string,
+  parts: Array<string | number | undefined | null>,
+  payloadSignature?: unknown
+): string {
+  const prefix = actionPrefix.toUpperCase().replace(/[^A-Za-z0-9_]/g, '_');
+  const normalizedParts = parts
+    .map((p) => String(p ?? '').replace(/[^A-Za-z0-9_.-]/g, '_'))
+    .filter(Boolean)
+    .join('_')
+    .slice(0, 64);
+  const sigSuffix = payloadSignature !== undefined ? `_${fnv1aHex(JSON.stringify(payloadSignature))}` : '';
+  return `OP_IDEMP_${prefix}_${normalizedParts || 'op'}${sigSuffix}`;
+}
+
+export function getClientDeviceId(): string {
+  if (typeof window === 'undefined' || !window.localStorage) {
+    return 'node_client_env';
+  }
+  const key = 'vws_client_device_id';
+  let existing = window.localStorage.getItem(key);
+  if (!existing) {
+    existing = `dev_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
+    window.localStorage.setItem(key, existing);
+  }
+  return existing;
+}
