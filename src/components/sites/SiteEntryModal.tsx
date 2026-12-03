@@ -1,4 +1,5 @@
 
+<<<<<<< HEAD
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { Geolocation } from '@capacitor/geolocation';
@@ -11,6 +12,12 @@ import {
   CustomerDirectoryEntry,
   findPotentialCustomerMatches
 } from '../../services/customerService';
+=======
+import React, { useState, useEffect, useRef } from 'react';
+import { SiteRecord } from '../../types/database';
+import { SiteFormData } from '../../services/siteService';
+import { getLocalDateString } from '../../services/reminderService';
+>>>>>>> origin/master
 import { calculateTankCapacityLitres } from '../../utils/tank';
 import { calculateFinalValue, toPaise, toRupees, checkFinancialWarningCeilings, formatIndianRupees } from '../../utils/money';
 import { 
@@ -28,12 +35,23 @@ import {
   Lock
 } from 'lucide-react';
 
+export interface SiteCustomerPrefill {
+  customerName: string;
+  location: string;
+  contactNumber: string;
+  googleLocation?: string;
+}
+
 interface SiteEntryModalProps {
   isOpen: boolean;
   onClose: () => void;
   onSubmit: (formData: SiteFormData) => Promise<void>;
   existingRecord?: SiteRecord | null;
+<<<<<<< HEAD
   customerDirectory?: CustomerDirectoryEntry[];
+=======
+  prefillCustomer?: SiteCustomerPrefill | null;
+>>>>>>> origin/master
 }
 
 export const SiteEntryModal: React.FC<SiteEntryModalProps> = ({
@@ -41,6 +59,7 @@ export const SiteEntryModal: React.FC<SiteEntryModalProps> = ({
   onClose,
   onSubmit,
   existingRecord,
+<<<<<<< HEAD
   customerDirectory = []
 }) => {
   const isCorrection = Boolean(existingRecord);
@@ -49,6 +68,13 @@ export const SiteEntryModal: React.FC<SiteEntryModalProps> = ({
   const [linkedCustomerId, setLinkedCustomerId] = useState<string>('');
   const [customerSearch, setCustomerSearch] = useState<string>('');
   const [duplicateIgnored, setDuplicateIgnored] = useState<boolean>(false);
+=======
+  prefillCustomer
+}) => {
+  const isCorrection = Boolean(existingRecord);
+
+  const [workDate, setWorkDate] = useState<string>(getLocalDateString());
+>>>>>>> origin/master
   const [customerName, setCustomerName] = useState<string>('');
   const [location, setLocation] = useState<string>('');
   const [contactNumber, setContactNumber] = useState<string>('');
@@ -69,6 +95,7 @@ export const SiteEntryModal: React.FC<SiteEntryModalProps> = ({
   ]);
 
   const [saving, setSaving] = useState<boolean>(false);
+  const savingRef = useRef(false);
   const [capturingGps, setCapturingGps] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [warningMessage, setWarningMessage] = useState<string | null>(null);
@@ -100,6 +127,7 @@ export const SiteEntryModal: React.FC<SiteEntryModalProps> = ({
         }))
       );
     } else {
+<<<<<<< HEAD
       setWorkDate(new Date().toISOString().slice(0, 10));
       setLinkedCustomerId('');
       setCustomerSearch('');
@@ -108,6 +136,13 @@ export const SiteEntryModal: React.FC<SiteEntryModalProps> = ({
       setLocation('');
       setContactNumber('');
       setGoogleLocation('');
+=======
+      setWorkDate(getLocalDateString());
+      setCustomerName(prefillCustomer?.customerName || '');
+      setLocation(prefillCustomer?.location || '');
+      setContactNumber(prefillCustomer?.contactNumber || '');
+      setGoogleLocation(prefillCustomer?.googleLocation || '');
+>>>>>>> origin/master
       setBillNumber('');
       setPaymentMode('');
       setBillValue('');
@@ -117,8 +152,12 @@ export const SiteEntryModal: React.FC<SiteEntryModalProps> = ({
     }
     setErrorMessage(null);
     setWarningMessage(null);
+<<<<<<< HEAD
     pendingIdempotencyKeyRef.current = null;
   }, [existingRecord, isOpen]);
+=======
+  }, [existingRecord, prefillCustomer, isOpen]);
+>>>>>>> origin/master
 
   const searchableCustomerMatches = useMemo(() => {
     const q = customerSearch.trim().toLowerCase();
@@ -253,6 +292,7 @@ export const SiteEntryModal: React.FC<SiteEntryModalProps> = ({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (savingRef.current) return;
     setErrorMessage(null);
     setWarningMessage(null);
 
@@ -303,6 +343,7 @@ export const SiteEntryModal: React.FC<SiteEntryModalProps> = ({
       return;
     }
 
+    savingRef.current = true;
     setSaving(true);
     try {
       if (!pendingIdempotencyKeyRef.current) {
@@ -341,11 +382,13 @@ export const SiteEntryModal: React.FC<SiteEntryModalProps> = ({
       setErrorMessage(msg);
       errorBannerRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   };
 
   return (
+<<<<<<< HEAD
     <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-2.5 sm:p-4 pt-[max(0.75rem,env(safe-area-inset-top))] pb-[max(0.75rem,env(safe-area-inset-bottom))] overflow-y-auto">
       <div className="bg-white rounded-2xl sm:rounded-3xl w-full max-w-2xl max-h-[92dvh] flex flex-col shadow-2xl border border-slate-200">
         
@@ -356,6 +399,18 @@ export const SiteEntryModal: React.FC<SiteEntryModalProps> = ({
                 <Droplets className="w-4 h-4" />
               </div>
               <h2 className="text-base sm:text-lg font-bold text-slate-900 truncate">
+=======
+    <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
+      <div className="bg-white rounded-2xl sm:rounded-3xl w-full max-w-2xl max-h-[92vh] flex flex-col shadow-2xl border border-slate-200">
+        
+        <div className="px-4 sm:px-6 py-3 sm:py-4 border-b border-slate-100 flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <div className="w-8 h-8 shrink-0 rounded-lg bg-sky-100 text-sky-700 flex items-center justify-center">
+                <Droplets className="w-4 h-4" />
+              </div>
+              <h2 className="min-w-0 text-base sm:text-lg font-bold text-slate-900 leading-tight">
+>>>>>>> origin/master
                 {isCorrection 
                   ? `Correct Site Record (v${existingRecord!.version + 1})` 
                   : 'New Customer Site Entry'}
@@ -368,16 +423,25 @@ export const SiteEntryModal: React.FC<SiteEntryModalProps> = ({
             </p>
           </div>
           <button
+<<<<<<< HEAD
             type="button"
             onClick={handleRequestClose}
             aria-label="Close modal"
             className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg transition-colors shrink-0"
+=======
+            onClick={onClose}
+            className="shrink-0 p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg transition-colors"
+>>>>>>> origin/master
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
+<<<<<<< HEAD
         <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-4 sm:space-y-6">
+=======
+        <form onSubmit={handleSubmit} className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6 space-y-6">
+>>>>>>> origin/master
           
           {errorMessage && (
             <div
@@ -687,7 +751,11 @@ export const SiteEntryModal: React.FC<SiteEntryModalProps> = ({
                     </div>
 
                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center">
+<<<<<<< HEAD
                       <div>
+=======
+                      <div className="min-w-0">
+>>>>>>> origin/master
                         <label className="block text-[10px] font-bold text-slate-500 uppercase mb-0.5">
                           L (ft) *
                         </label>
@@ -702,7 +770,7 @@ export const SiteEntryModal: React.FC<SiteEntryModalProps> = ({
                           className="w-full p-2 bg-white border border-slate-200 rounded-lg text-xs font-bold text-slate-800 text-center outline-none focus:border-sky-500"
                         />
                       </div>
-                      <div>
+                      <div className="min-w-0">
                         <label className="block text-[10px] font-bold text-slate-500 uppercase mb-0.5">
                           B (ft) *
                         </label>
@@ -717,7 +785,7 @@ export const SiteEntryModal: React.FC<SiteEntryModalProps> = ({
                           className="w-full p-2 bg-white border border-slate-200 rounded-lg text-xs font-bold text-slate-800 text-center outline-none focus:border-sky-500"
                         />
                       </div>
-                      <div>
+                      <div className="min-w-0">
                         <label className="block text-[10px] font-bold text-slate-500 uppercase mb-0.5">
                           H (ft) *
                         </label>
@@ -732,11 +800,11 @@ export const SiteEntryModal: React.FC<SiteEntryModalProps> = ({
                           className="w-full p-2 bg-white border border-slate-200 rounded-lg text-xs font-bold text-slate-800 text-center outline-none focus:border-sky-500"
                         />
                       </div>
-                      <div className="bg-sky-50/80 rounded-lg p-2 border border-sky-100 flex flex-col justify-center">
-                        <span className="text-[10px] font-bold text-sky-700 uppercase">
+                      <div className="min-w-0 bg-sky-50/80 rounded-lg p-1.5 sm:p-2 border border-sky-100 flex flex-col justify-center">
+                        <span className="text-[9px] sm:text-[10px] font-bold text-sky-700 uppercase">
                           Capacity
                         </span>
-                        <span className="text-xs font-black text-sky-900 truncate">
+                        <span className="text-[10px] sm:text-xs font-black text-sky-900 truncate">
                           {capacity.toLocaleString('en-IN')} L
                         </span>
                       </div>
@@ -882,12 +950,16 @@ export const SiteEntryModal: React.FC<SiteEntryModalProps> = ({
 
         </form>
 
+<<<<<<< HEAD
         <div className="px-4 py-3 sm:px-6 sm:py-4 bg-slate-50 border-t border-slate-100 rounded-b-2xl sm:rounded-b-3xl flex items-center justify-end gap-2">
+=======
+        <div className="px-4 sm:px-6 py-3 sm:py-4 bg-slate-50 border-t border-slate-100 rounded-b-2xl sm:rounded-b-3xl flex flex-col-reverse sm:flex-row items-stretch sm:items-center justify-end gap-2">
+>>>>>>> origin/master
           <button
             type="button"
             onClick={handleRequestClose}
             disabled={saving}
-            className="px-4 py-2.5 text-xs font-bold text-slate-600 hover:bg-slate-200/80 rounded-xl transition-colors"
+            className="w-full sm:w-auto px-4 py-2.5 text-xs font-bold text-slate-600 hover:bg-slate-200/80 rounded-xl transition-colors"
           >
             Cancel
           </button>
@@ -895,7 +967,7 @@ export const SiteEntryModal: React.FC<SiteEntryModalProps> = ({
             type="button"
             onClick={handleSubmit}
             disabled={saving}
-            className="px-5 py-2.5 bg-sky-600 hover:bg-sky-700 active:bg-sky-800 disabled:opacity-60 text-white text-xs font-bold rounded-xl shadow-md shadow-sky-600/20 transition-all flex items-center gap-1.5"
+            className="w-full sm:w-auto px-5 py-2.5 bg-sky-600 hover:bg-sky-700 active:bg-sky-800 disabled:opacity-60 text-white text-xs font-bold rounded-xl shadow-md shadow-sky-600/20 transition-all flex items-center justify-center gap-1.5"
           >
             {saving ? (
               <>
