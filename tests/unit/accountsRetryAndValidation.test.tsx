@@ -47,14 +47,20 @@ describe('AccountsScreen — ₹479 Official Total, Failure State Preservation &
       />
     );
 
-    const spinInputs = screen.getAllByRole('spinbutton');
-    // Official inputs: [0] Refreshment, [1] Transport/Fuel, [2] Spares/HO, [3] Attendance Count, [4] Attendance Expense, [5] Combined Salary
-    fireEvent.change(spinInputs[0], { target: { value: '10' } });
-    fireEvent.change(spinInputs[1], { target: { value: '5' } });
-    fireEvent.change(spinInputs[2], { target: { value: '55' } });
-    fireEvent.change(spinInputs[3], { target: { value: '1' } });
-    fireEvent.change(spinInputs[4], { target: { value: '280' } });
-    fireEvent.change(spinInputs[5], { target: { value: '129' } });
+    const addOfficialBtn = screen.getByTestId('add-official-expense');
+    fireEvent.click(addOfficialBtn);
+    fireEvent.click(addOfficialBtn);
+    fireEvent.click(addOfficialBtn);
+    fireEvent.click(addOfficialBtn);
+
+    fireEvent.change(screen.getByLabelText('Official Category Name 1'), { target: { value: 'Refreshment' } });
+    fireEvent.change(screen.getByLabelText('Official Amount 1'), { target: { value: '10' } });
+    fireEvent.change(screen.getByLabelText('Official Category Name 2'), { target: { value: 'Transport' } });
+    fireEvent.change(screen.getByLabelText('Official Amount 2'), { target: { value: '5' } });
+    fireEvent.change(screen.getByLabelText('Official Category Name 3'), { target: { value: 'Pump Spares' } });
+    fireEvent.change(screen.getByLabelText('Official Amount 3'), { target: { value: '55' } });
+    fireEvent.change(screen.getByLabelText('Official Category Name 4'), { target: { value: 'Consumables' } });
+    fireEvent.change(screen.getByLabelText('Official Amount 4'), { target: { value: '409' } });
 
     expect(screen.getByText(/Total:\s*₹479\.00/i)).toBeInTheDocument();
 
@@ -65,12 +71,11 @@ describe('AccountsScreen — ₹479 Official Total, Failure State Preservation &
     expect(alert).toHaveTextContent(/Backend function unavailable/i);
 
     // Confirm entered fields remain intact on error
-    expect((spinInputs[0] as HTMLInputElement).value).toBe('10');
-    expect((spinInputs[1] as HTMLInputElement).value).toBe('5');
-    expect((spinInputs[2] as HTMLInputElement).value).toBe('55');
-    expect((spinInputs[3] as HTMLInputElement).value).toBe('1');
-    expect((spinInputs[4] as HTMLInputElement).value).toBe('280');
-    expect((spinInputs[5] as HTMLInputElement).value).toBe('129');
+    expect((screen.getByLabelText('Official Category Name 1') as HTMLInputElement).value).toBe('Refreshment');
+    expect((screen.getByLabelText('Official Amount 1') as HTMLInputElement).value).toBe('10');
+    expect((screen.getByLabelText('Official Amount 2') as HTMLInputElement).value).toBe('5');
+    expect((screen.getByLabelText('Official Amount 3') as HTMLInputElement).value).toBe('55');
+    expect((screen.getByLabelText('Official Amount 4') as HTMLInputElement).value).toBe('409');
 
     // Retry submit
     fireEvent.click(screen.getByRole('button', { name: /Save Daily Accounts/i }));

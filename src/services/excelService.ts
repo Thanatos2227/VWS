@@ -13,6 +13,15 @@ import {
   saveFileToDevice
 } from '../utils/fileDownloader';
 import { DEFAULT_BUSINESS_BRANDING } from './brandingService';
+import {
+  buildDownloadCenterAccountExportData,
+  buildDownloadCenterFileName,
+  buildDownloadCenterSiteExportData,
+  saveDownloadCenterExportAndNotify
+} from './downloadCenterService';
+import { formatCustomerDisplayName } from '../utils/customerPrefix';
+import { formatIsoDateToDisplayDDMMYYYY } from '../utils/kolkataDate';
+import type { PdfDownloadNotificationResult } from '../utils/downloadNotification';
 
 export { validateDateRange };
 
@@ -73,8 +82,8 @@ function buildSiteDetailsSheet(
   const headers = [
     'S.No', 'Date', 'Customer Name', 'Location', 'Contact Number',
     'Google Maps Location', 'Total Tanks', 'Tank Types', 'Measurements (L*B*H ft)',
-    'Capacities (L)', 'Bill Value (₹)', 'Discount (₹)', 'Final Value (₹)',
-    'Bill No.', 'Payment Mode', 'Record Status', 'Customer ID'
+    'Capacities (L)', 'Bill Value (₹)', 'Final Value (₹)',
+    'Bill No.', 'Payment Mode', 'Record Status'
   ];
   const headerRow = sheet.getRow(2);
   headerRow.values = headers;
@@ -118,7 +127,6 @@ function buildSiteDetailsSheet(
 
   let currentRow = 3;
   let activeBillPaiseSum = 0;
-  let activeDiscountPaiseSum = 0;
   let activeFinalPaiseSum = 0;
 
   for (let i = 0; i < sortedSites.length; i++) {
@@ -128,21 +136,31 @@ function buildSiteDetailsSheet(
     const tanksList = Array.isArray(s.tanks) ? s.tanks : [];
 
     const tankTypesStr = tanksList.map((t) => String(t.tankType || 'OHT')).join('\n') || '-';
-    const dimsStr = tanksList.map((t) => `${t.length ?? 0}x${t.breadth ?? 0}x${t.height ?? 0} ft`).join('\n') || '-';
+    const dimsStr =
+      tanksList
+        .map((t) =>
+          Number(t.length) > 0 && Number(t.breadth) > 0 && Number(t.height) > 0
+            ? `${t.length}x${t.breadth}x${t.height} ft`
+            : t.measurementMode === 'SINTEX' || String(t.tankType || '').toLowerCase() === 'sintex'
+              ? 'Sintex'
+              : '-'
+        )
+        .join('\n') || '-';
     const capStr =
       tanksList.map((t) => `${Number(t.capacityLitres || 0).toLocaleString('en-IN')} L`).join('\n') || '0 L';
 
     const billPaise = Number.isFinite(s.billValuePaise) ? Math.round(s.billValuePaise) : 0;
     const discountPaise = Number.isFinite(s.discountPaise) ? Math.round(s.discountPaise) : 0;
-    const finalPaise = Number.isFinite(s.finalValuePaise) ? Math.round(s.finalValuePaise) : billPaise - discountPaise;
+    const extraChargesPaise = Number.isFinite(s.extraChargesPaise) ? Math.round(Number(s.extraChargesPaise)) : 0;
+    const finalPaise = Number.isFinite(s.finalValuePaise)
+      ? Math.round(s.finalValuePaise)
+      : billPaise - discountPaise + extraChargesPaise;
 
     const billRupees = toRupees(billPaise);
-    const discountRupees = toRupees(discountPaise);
     const finalRupees = toRupees(finalPaise);
 
     if (!isSuperseded && !isDeleted) {
       activeBillPaiseSum += billPaise;
-      activeDiscountPaiseSum += discountPaise;
       activeFinalPaiseSum += finalPaise;
     }
 
@@ -166,7 +184,7 @@ function buildSiteDetailsSheet(
     row.values = [
       s.siteNumber || s.sequenceNumber || i + 1,
       s.workDate || '',
-      s.customerName || '',
+      formatCustomerDisplayName(s.customerName, s.customerPrefix) || '',
       s.location || '',
       s.contactNumber || '-',
       mapsUrlStr,
@@ -175,15 +193,13 @@ function buildSiteDetailsSheet(
       dimsStr,
       capStr,
       billRupees,
-      discountRupees,
       finalRupees,
       s.billNumber || '-',
       s.paymentMode,
-      statusDisplay,
-      s.customerId || '-'
+      statusDisplay
     ];
 
-    [11, 12, 13].forEach((colIdx) => {
+    [11, 12].forEach((colIdx) => {
       const cell = row.getCell(colIdx);
       cell.numFmt = '₹ #,##0.00';
     });
@@ -195,7 +211,7 @@ function buildSiteDetailsSheet(
     if (isSuperseded || isDeleted) {
       row.eachCell((cell, colNum) => {
         cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE2E8F0' } };
-        if ([11, 12, 13].includes(colNum)) {
+        if ([11, 12].includes(colNum)) {
           cell.font = { name: 'Calibri', size: 11, strike: true, color: { argb: 'FF64748B' } };
         } else {
           cell.font = { name: 'Calibri', size: 11, color: { argb: 'FF64748B' } };
@@ -210,15 +226,14 @@ function buildSiteDetailsSheet(
     const summaryRow = sheet.getRow(currentRow);
     summaryRow.values = [
       'TOTAL', '', '', '', '', '', '', '', '', '',
-      { formula: `SUMIF(P3:P${currentRow - 1}, "*Active*", K3:K${currentRow - 1}) + SUMIF(P3:P${currentRow - 1}, "*Corrected*", K3:K${currentRow - 1})`, result: toRupees(activeBillPaiseSum) },
-      { formula: `SUMIF(P3:P${currentRow - 1}, "*Active*", L3:L${currentRow - 1}) + SUMIF(P3:P${currentRow - 1}, "*Corrected*", L3:L${currentRow - 1})`, result: toRupees(activeDiscountPaiseSum) },
-      { formula: `SUMIF(P3:P${currentRow - 1}, "*Active*", M3:M${currentRow - 1}) + SUMIF(P3:P${currentRow - 1}, "*Corrected*", M3:M${currentRow - 1})`, result: toRupees(activeFinalPaiseSum) },
-      '', '', '', ''
+      { formula: `SUMIF(O3:O${currentRow - 1}, "*Active*", K3:K${currentRow - 1}) + SUMIF(O3:O${currentRow - 1}, "*Corrected*", K3:K${currentRow - 1})`, result: toRupees(activeBillPaiseSum) },
+      { formula: `SUMIF(O3:O${currentRow - 1}, "*Active*", L3:L${currentRow - 1}) + SUMIF(O3:O${currentRow - 1}, "*Corrected*", L3:L${currentRow - 1})`, result: toRupees(activeFinalPaiseSum) },
+      '', '', ''
     ];
 
     summaryRow.font = { name: 'Calibri', size: 11, bold: true };
     summaryRow.height = 24;
-    [11, 12, 13].forEach((colIdx) => {
+    [11, 12].forEach((colIdx) => {
       const cell = summaryRow.getCell(colIdx);
       cell.numFmt = '₹ #,##0.00';
       cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF1F5F9' } };
@@ -237,11 +252,9 @@ function buildSiteDetailsSheet(
     { width: 20 },
     { width: 16 },
     { width: 16 },
-    { width: 14 },
     { width: 16 },
     { width: 14 },
     { width: 14 },
-    { width: 18 },
     { width: 18 }
   ];
 }
@@ -284,6 +297,13 @@ function buildAccountsSheet(
   detailsHeader.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF334155' } };
   detailsHeader.alignment = { vertical: 'middle', horizontal: 'center' };
 
+  sheet.mergeCells('R1:S1');
+  const customHeader = sheet.getCell('R1');
+  customHeader.value = 'CUSTOM CATEGORIES';
+  customHeader.font = { name: 'Calibri', size: 11, bold: true, color: { argb: 'FFFFFFFF' } };
+  customHeader.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0369A1' } };
+  customHeader.alignment = { vertical: 'middle', horizontal: 'center' };
+
   sheet.getRow(1).height = 28;
 
   const subHeaders = [
@@ -293,7 +313,9 @@ function buildAccountsSheet(
     'Transport (₹)', 'Refreshment (₹)', 'Groceries/Veg/Milk (₹)',
     'Lunch/Dinner (₹)', 'Other (₹)', 'Total Personal (₹)',
     'Daily Grand Total (₹)',
-    'Staff Salary Breakdown & Notes'
+    'Staff Salary Breakdown & Notes',
+    'Custom Official (₹)',
+    'Custom Personal (₹)'
   ];
 
   const subRow = sheet.getRow(2);
@@ -302,9 +324,9 @@ function buildAccountsSheet(
   subRow.font = { name: 'Calibri', size: 10, bold: true };
   subRow.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true };
   subRow.eachCell((cell, colNum) => {
-    if (colNum <= 8) {
+    if (colNum <= 8 || colNum === 18) {
       cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE0F2FE' } };
-    } else if (colNum >= 10 && colNum <= 15) {
+    } else if ((colNum >= 10 && colNum <= 15) || colNum === 19) {
       cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFCCFBF1' } };
     } else if (colNum === 16) {
       cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE2E8F0' } };
@@ -330,6 +352,7 @@ function buildAccountsSheet(
   let sumOffRefPaise = 0;
   let sumOffTransPaise = 0;
   let sumOffSparesPaise = 0;
+  let sumOffCustomPaise = 0;
   let sumStaffAttCount = 0;
   let sumStaffAttPaise = 0;
   let sumStaffSalPaise = 0;
@@ -340,6 +363,7 @@ function buildAccountsSheet(
   let sumPersGrocPaise = 0;
   let sumPersLunchPaise = 0;
   let sumPersOtherPaise = 0;
+  let sumPersCustomPaise = 0;
   let totalPersonalPaiseYear = 0;
   let grandTotalPaiseYear = 0;
 
@@ -347,13 +371,15 @@ function buildAccountsSheet(
     const offRefP = Math.round(acc.official.refreshmentPaise || 0);
     const offTransP = Math.round(acc.official.transportPaise || 0);
     const offSparesP = Math.round(acc.official.sparesHOPaise || 0);
+    const offCustomList = Array.isArray(acc.official.customEntries) ? acc.official.customEntries : [];
+    const offCustomP = offCustomList.reduce((sum, item) => sum + Math.round(item.amountPaise || 0), 0);
     const staffCount = Math.round(acc.official.staffAttendanceCount || 0);
     const staffAttP = Math.round(acc.official.staffAttendanceExpensePaise || 0);
     const staffSalP = Math.round(acc.official.staffSalaryPaise || 0);
     const offTotalP = Math.round(
       Number.isFinite(acc.official.totalOfficialPaise)
         ? acc.official.totalOfficialPaise
-        : offRefP + offTransP + offSparesP + staffAttP + staffSalP
+        : offRefP + offTransP + offSparesP + offCustomP + staffAttP + staffSalP
     );
 
     const persTransP = Math.round(acc.personal.transportPaise || 0);
@@ -361,10 +387,12 @@ function buildAccountsSheet(
     const persGrocP = Math.round(acc.personal.groceriesVegMilkPaise || 0);
     const persLunchP = Math.round(acc.personal.lunchDinnerPaise || 0);
     const persOtherP = Math.round(acc.personal.otherPaise || 0);
+    const persCustomList = Array.isArray(acc.personal.customEntries) ? acc.personal.customEntries : [];
+    const persCustomP = persCustomList.reduce((sum, item) => sum + Math.round(item.amountPaise || 0), 0);
     const persTotalP = Math.round(
       Number.isFinite(acc.personal.totalPersonalPaise)
         ? acc.personal.totalPersonalPaise
-        : persTransP + persRefP + persGrocP + persLunchP + persOtherP
+        : persTransP + persRefP + persGrocP + persLunchP + persOtherP + persCustomP
     );
     const dailyGrandP = Math.round(
       Number.isFinite(acc.dailyGrandTotalPaise)
@@ -375,6 +403,7 @@ function buildAccountsSheet(
     sumOffRefPaise += offRefP;
     sumOffTransPaise += offTransP;
     sumOffSparesPaise += offSparesP;
+    sumOffCustomPaise += offCustomP;
     sumStaffAttCount += staffCount;
     sumStaffAttPaise += staffAttP;
     sumStaffSalPaise += staffSalP;
@@ -385,6 +414,7 @@ function buildAccountsSheet(
     sumPersGrocPaise += persGrocP;
     sumPersLunchPaise += persLunchP;
     sumPersOtherPaise += persOtherP;
+    sumPersCustomPaise += persCustomP;
     totalPersonalPaiseYear += persTotalP;
     grandTotalPaiseYear += dailyGrandP;
 
@@ -396,7 +426,25 @@ function buildAccountsSheet(
         : staffSalP > 0
           ? `Lump Sum: ${formatIndianRupees(toRupees(staffSalP))}`
           : '';
-    const combinedNotes = [salaryDetails, acc.official.notes?.trim(), acc.personal.notes?.trim()]
+    const offCustomDetails =
+      offCustomList.length > 0
+        ? `Official Custom: ${offCustomList
+            .map((e) => `${e.categoryName}: ${formatIndianRupees(toRupees(e.amountPaise || 0))}`)
+            .join(', ')}`
+        : '';
+    const persCustomDetails =
+      persCustomList.length > 0
+        ? `Personal Custom: ${persCustomList
+            .map((e) => `${e.categoryName}: ${formatIndianRupees(toRupees(e.amountPaise || 0))}`)
+            .join(', ')}`
+        : '';
+    const combinedNotes = [
+      salaryDetails,
+      offCustomDetails,
+      persCustomDetails,
+      acc.official.notes?.trim(),
+      acc.personal.notes?.trim()
+    ]
       .filter(Boolean)
       .join(' | ') || '-';
 
@@ -409,19 +457,21 @@ function buildAccountsSheet(
       staffCount,
       toRupees(staffAttP),
       toRupees(staffSalP),
-      { formula: `SUM(B${currentRow}:D${currentRow}) + F${currentRow} + G${currentRow}`, result: toRupees(offTotalP) },
+      { formula: `SUM(B${currentRow}:D${currentRow}) + F${currentRow} + G${currentRow} + R${currentRow}`, result: toRupees(offTotalP) },
       '',
       toRupees(persTransP),
       toRupees(persRefP),
       toRupees(persGrocP),
       toRupees(persLunchP),
       toRupees(persOtherP),
-      { formula: `SUM(J${currentRow}:N${currentRow})`, result: toRupees(persTotalP) },
+      { formula: `SUM(J${currentRow}:N${currentRow}) + S${currentRow}`, result: toRupees(persTotalP) },
       { formula: `H${currentRow} + O${currentRow}`, result: toRupees(dailyGrandP) },
-      combinedNotes
+      combinedNotes,
+      toRupees(offCustomP),
+      toRupees(persCustomP)
     ];
 
-    [2, 3, 4, 6, 7, 8, 10, 11, 12, 13, 14, 15, 16].forEach((colIdx) => {
+    [2, 3, 4, 6, 7, 8, 10, 11, 12, 13, 14, 15, 16, 18, 19].forEach((colIdx) => {
       row.getCell(colIdx).numFmt = '₹ #,##0.00';
     });
 
@@ -450,12 +500,14 @@ function buildAccountsSheet(
       { formula: `SUM(N3:N${currentRow - 1})`, result: toRupees(sumPersOtherPaise) },
       { formula: `SUM(O3:O${currentRow - 1})`, result: toRupees(totalPersonalPaiseYear) },
       { formula: `SUM(P3:P${currentRow - 1})`, result: toRupees(grandTotalPaiseYear) },
-      `${sortedAccounts.length} day(s)`
+      `${sortedAccounts.length} day(s)`,
+      { formula: `SUM(R3:R${currentRow - 1})`, result: toRupees(sumOffCustomPaise) },
+      { formula: `SUM(S3:S${currentRow - 1})`, result: toRupees(sumPersCustomPaise) }
     ];
 
     totalRow.font = { name: 'Calibri', size: 10, bold: true };
     totalRow.height = 24;
-    [2, 3, 4, 6, 7, 8, 10, 11, 12, 13, 14, 15, 16].forEach((colIdx) => {
+    [2, 3, 4, 6, 7, 8, 10, 11, 12, 13, 14, 15, 16, 18, 19].forEach((colIdx) => {
       const cell = totalRow.getCell(colIdx);
       cell.numFmt = '₹ #,##0.00';
       cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF1F5F9' } };
@@ -479,7 +531,9 @@ function buildAccountsSheet(
     { width: 14 },
     { width: 16 },
     { width: 18 },
-    { width: 30 }
+    { width: 34 },
+    { width: 16 },
+    { width: 16 }
   ];
 }
 
@@ -539,7 +593,7 @@ function autoFitSheetColumns(sheet: ExcelJS.Worksheet, minWidths: number[], maxW
   sheet.columns.forEach((col, idx) => {
     let maxLen = minWidths[idx] || 10;
     col.eachCell?.({ includeEmpty: false }, (cell, rowNumber) => {
-      if (rowNumber <= 2) return;
+      if (rowNumber <= 1) return;
       const val = cell.value;
       let str = '';
       if (val && typeof val === 'object' && 'result' in val) {
@@ -567,7 +621,7 @@ export async function buildCustomerDetailsRangeWorkbook(
   workbook.modified = new Date();
 
   const sheet = workbook.addWorksheet('Customer Details Export', {
-    views: [{ state: 'frozen', ySplit: 3 }],
+    views: [{ state: 'frozen', ySplit: 2 }],
     pageSetup: {
       orientation: 'landscape',
       paperSize: 9,
@@ -585,17 +639,8 @@ export async function buildCustomerDetailsRangeWorkbook(
   titleCell.alignment = { vertical: 'middle', horizontal: 'center' };
   sheet.getRow(1).height = 28;
 
-  sheet.mergeCells('A2:N2');
-  const subTitleCell = sheet.getCell('A2');
-  subTitleCell.value = `${branding.serviceAreas} • Phone: ${branding.phoneNumber} • Active Sites Only (${filtered.length} Records)`;
-  subTitleCell.font = { name: 'Calibri', size: 10, italic: true, color: { argb: 'FF0F172A' } };
-  subTitleCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE0F2FE' } };
-  subTitleCell.alignment = { vertical: 'middle', horizontal: 'center' };
-  sheet.getRow(2).height = 20;
-
   const headers = [
     'Date',
-    'Customer ID',
     'Bill Number',
     'Customer Name',
     'Location',
@@ -605,11 +650,10 @@ export async function buildCustomerDetailsRangeWorkbook(
     'Measurements (L × B × H)',
     'Capacity (Litres)',
     'Gross Bill Value (₹)',
-    'Discount (₹)',
     'Final Bill Value (₹)',
     'Payment Mode'
   ];
-  const headerRow = sheet.getRow(3);
+  const headerRow = sheet.getRow(2);
   headerRow.values = headers;
   headerRow.font = { name: 'Calibri', size: 11, bold: true, color: { argb: 'FFFFFFFF' } };
   headerRow.height = 24;
@@ -624,29 +668,33 @@ export async function buildCustomerDetailsRangeWorkbook(
     };
   });
 
-  let rowIdx = 4;
+  let rowIdx = 3;
   let grossSum = 0;
-  let discountSum = 0;
   let finalSum = 0;
 
   for (const s of filtered) {
     const gross = toRupees(s.billValuePaise);
-    const discount = toRupees(s.discountPaise);
     const finalVal = toRupees(s.finalValuePaise);
     grossSum += gross;
-    discountSum += discount;
     finalSum += finalVal;
 
     const tankTypeStr = s.tanks.map((t) => t.tankType).join('\n');
-    const measureStr = s.tanks.map((t) => `${t.length}x${t.breadth}x${t.height} ft`).join('\n');
+    const measureStr = s.tanks
+      .map((t) =>
+        Number(t.length) > 0 && Number(t.breadth) > 0 && Number(t.height) > 0
+          ? `${t.length}x${t.breadth}x${t.height} ft`
+          : t.measurementMode === 'SINTEX' || String(t.tankType || '').toLowerCase() === 'sintex'
+            ? 'Sintex'
+            : '-'
+      )
+      .join('\n');
     const capStr = s.tanks.map((t) => `${t.capacityLitres.toLocaleString('en-IN')} L`).join('\n');
 
     const row = sheet.getRow(rowIdx);
     row.values = [
       s.workDate,
-      s.customerId || '-',
       s.billNumber,
-      s.customerName,
+      formatCustomerDisplayName(s.customerName, s.customerPrefix),
       s.location,
       s.contactNumber,
       s.totalTanks,
@@ -654,7 +702,6 @@ export async function buildCustomerDetailsRangeWorkbook(
       measureStr,
       capStr,
       gross,
-      discount,
       finalVal,
       s.paymentMode
     ];
@@ -662,7 +709,7 @@ export async function buildCustomerDetailsRangeWorkbook(
     row.alignment = { vertical: 'middle', wrapText: true };
     row.height = Math.max(22, s.tanks.length * 18);
 
-    [11, 12, 13].forEach((colIdx) => {
+    [10, 11].forEach((colIdx) => {
       row.getCell(colIdx).numFmt = '₹ #,##0.00';
     });
 
@@ -674,25 +721,24 @@ export async function buildCustomerDetailsRangeWorkbook(
     totalRow.values = [
       'TOTAL',
       `${filtered.length} Sites`,
-      '', '', '', '', '', '', '', '',
-      { formula: `SUM(K4:K${rowIdx - 1})`, result: grossSum },
-      { formula: `SUM(L4:L${rowIdx - 1})`, result: discountSum },
-      { formula: `SUM(M4:M${rowIdx - 1})`, result: finalSum },
+      '', '', '', '', '', '', '',
+      { formula: `SUM(J3:J${rowIdx - 1})`, result: grossSum },
+      { formula: `SUM(K3:K${rowIdx - 1})`, result: finalSum },
       ''
     ];
   } else {
-    totalRow.values = ['TOTAL', '0 Sites', '', '', '', '', '', '', '', '', 0, 0, 0, ''];
+    totalRow.values = ['TOTAL', '0 Sites', '', '', '', '', '', '', '', 0, 0, ''];
   }
   totalRow.font = { name: 'Calibri', size: 11, bold: true };
   totalRow.height = 24;
   totalRow.eachCell((cell, colNum) => {
     cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF1F5F9' } };
-    if ([11, 12, 13].includes(colNum)) {
+    if ([10, 11].includes(colNum)) {
       cell.numFmt = '₹ #,##0.00';
     }
   });
 
-  autoFitSheetColumns(sheet, [12, 18, 14, 22, 22, 15, 11, 11, 20, 16, 16, 14, 16, 13]);
+  autoFitSheetColumns(sheet, [12, 14, 22, 22, 15, 11, 11, 20, 16, 16, 16, 13]);
   return workbook;
 }
 
@@ -730,7 +776,7 @@ export async function buildOfficialExpensesRangeWorkbook(
   workbook.modified = new Date();
 
   const sheet = workbook.addWorksheet('Daily Accounts Ledger', {
-    views: [{ state: 'frozen', ySplit: 3 }],
+    views: [{ state: 'frozen', ySplit: 2 }],
     pageSetup: {
       orientation: 'landscape',
       paperSize: 9,
@@ -748,14 +794,6 @@ export async function buildOfficialExpensesRangeWorkbook(
   titleCell.alignment = { vertical: 'middle', horizontal: 'center' };
   sheet.getRow(1).height = 28;
 
-  sheet.mergeCells('A2:G2');
-  const subTitleCell = sheet.getCell('A2');
-  subTitleCell.value = `${branding.serviceAreas} • Phone: ${branding.phoneNumber} • Official Business & Personal Expenses`;
-  subTitleCell.font = { name: 'Calibri', size: 10, italic: true, color: { argb: 'FF0F172A' } };
-  subTitleCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE0F2FE' } };
-  subTitleCell.alignment = { vertical: 'middle', horizontal: 'center' };
-  sheet.getRow(2).height = 20;
-
   const headers = [
     'Date',
     'Category Type',
@@ -765,7 +803,7 @@ export async function buildOfficialExpensesRangeWorkbook(
     'Notes',
     'Amount (₹)'
   ];
-  const headerRow = sheet.getRow(3);
+  const headerRow = sheet.getRow(2);
   headerRow.values = headers;
   headerRow.font = { name: 'Calibri', size: 11, bold: true, color: { argb: 'FFFFFFFF' } };
   headerRow.height = 24;
@@ -774,7 +812,7 @@ export async function buildOfficialExpensesRangeWorkbook(
     cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0369A1' } };
   });
 
-  let rowIdx = 4;
+  let rowIdx = 3;
   for (const entry of summary.allEntries) {
     const row = sheet.getRow(rowIdx);
     row.values = [
@@ -808,14 +846,14 @@ export async function buildOfficialExpensesRangeWorkbook(
   const hasEntries = summary.allEntries.length > 0;
   if (!hasEntries) {
     const emptyRow = sheet.getRow(rowIdx);
-    emptyRow.values = ['—', '—', '—', 'No official or personal expenses in selected date range', '-', '-', 0];
+    emptyRow.values = ['—', '—', '—', 'No records', '-', '-', 0];
     emptyRow.font = { name: 'Calibri', size: 11, italic: true, color: { argb: 'FF64748B' } };
     emptyRow.height = 21;
     emptyRow.getCell(7).numFmt = '₹ #,##0.00';
     rowIdx++;
   }
 
-  const lastDataRow = hasEntries ? rowIdx - 1 : 4;
+  const lastDataRow = hasEntries ? rowIdx - 1 : 3;
   const offSubRowIdx = rowIdx;
   const persSubRowIdx = rowIdx + 1;
   const combinedRowIdx = rowIdx + 2;
@@ -829,7 +867,7 @@ export async function buildOfficialExpensesRangeWorkbook(
     summary.totalStaffAttendanceCount > 0 ? summary.totalStaffAttendanceCount : '-',
     '',
     hasEntries
-      ? { formula: `SUMIF(B4:B${lastDataRow}, "Official", G4:G${lastDataRow})`, result: summary.totalOfficialRupees }
+      ? { formula: `SUMIF(B3:B${lastDataRow}, "Official", G3:G${lastDataRow})`, result: summary.totalOfficialRupees }
       : 0
   ];
   offSubRow.font = { name: 'Calibri', size: 11, bold: true, color: { argb: 'FF0369A1' } };
@@ -848,7 +886,7 @@ export async function buildOfficialExpensesRangeWorkbook(
     '-',
     '',
     hasEntries
-      ? { formula: `SUMIF(B4:B${lastDataRow}, "Personal", G4:G${lastDataRow})`, result: summary.totalPersonalRupees }
+      ? { formula: `SUMIF(B3:B${lastDataRow}, "Personal", G3:G${lastDataRow})`, result: summary.totalPersonalRupees }
       : 0
   ];
   persSubRow.font = { name: 'Calibri', size: 11, bold: true, color: { argb: 'FF0F766E' } };
@@ -881,7 +919,7 @@ export async function buildOfficialExpensesRangeWorkbook(
 
   // Sheet 2: Per-Day Official vs Personal Subtotals & Overall Range Totals
   const dailySheet = workbook.addWorksheet('Daily Summary', {
-    views: [{ state: 'frozen', ySplit: 3 }],
+    views: [{ state: 'frozen', ySplit: 2 }],
     pageSetup: {
       orientation: 'landscape',
       paperSize: 9,
@@ -899,14 +937,6 @@ export async function buildOfficialExpensesRangeWorkbook(
   dailyTitle.alignment = { vertical: 'middle', horizontal: 'center' };
   dailySheet.getRow(1).height = 28;
 
-  dailySheet.mergeCells('A2:H2');
-  const dailySub = dailySheet.getCell('A2');
-  dailySub.value = `Daily subtotals and combined range total • ${summary.daySummaries.length} day(s) in range`;
-  dailySub.font = { name: 'Calibri', size: 10, italic: true, color: { argb: 'FF0F172A' } };
-  dailySub.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF1F5F9' } };
-  dailySub.alignment = { vertical: 'middle', horizontal: 'center' };
-  dailySheet.getRow(2).height = 20;
-
   const dailyHeaders = [
     'Date',
     'Official Entries',
@@ -917,7 +947,7 @@ export async function buildOfficialExpensesRangeWorkbook(
     'Combined Day Total (₹)',
     'Notes'
   ];
-  const dailyHeaderRow = dailySheet.getRow(3);
+  const dailyHeaderRow = dailySheet.getRow(2);
   dailyHeaderRow.values = dailyHeaders;
   dailyHeaderRow.font = { name: 'Calibri', size: 11, bold: true, color: { argb: 'FFFFFFFF' } };
   dailyHeaderRow.height = 24;
@@ -926,7 +956,7 @@ export async function buildOfficialExpensesRangeWorkbook(
     cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF334155' } };
   });
 
-  let dRowIdx = 4;
+  let dRowIdx = 3;
   for (const day of summary.daySummaries) {
     const r = dailySheet.getRow(dRowIdx);
     r.values = [
@@ -955,13 +985,13 @@ export async function buildOfficialExpensesRangeWorkbook(
       summary.officialEntries.length,
       summary.personalEntries.length,
       summary.totalStaffAttendanceCount,
-      { formula: `SUM(E4:E${dRowIdx - 1})`, result: summary.totalOfficialRupees },
-      { formula: `SUM(F4:F${dRowIdx - 1})`, result: summary.totalPersonalRupees },
-      { formula: `SUM(G4:G${dRowIdx - 1})`, result: summary.combinedTotalRupees },
+      { formula: `SUM(E3:E${dRowIdx - 1})`, result: summary.totalOfficialRupees },
+      { formula: `SUM(F3:F${dRowIdx - 1})`, result: summary.totalPersonalRupees },
+      { formula: `SUM(G3:G${dRowIdx - 1})`, result: summary.combinedTotalRupees },
       `${summary.daySummaries.length} day(s)`
     ];
   } else {
-    dailyTotalRow.values = ['TOTAL', 0, 0, 0, 0, 0, 0, 'No daily ledger entries in selected date range'];
+    dailyTotalRow.values = ['TOTAL', 0, 0, 0, 0, 0, 0, 'No records'];
   }
   dailyTotalRow.font = { name: 'Calibri', size: 11, bold: true };
   dailyTotalRow.height = 24;
@@ -1004,3 +1034,298 @@ export async function downloadOfficialExpensesRangeExcel(
 }
 
 export const downloadDailyLedgerRangeExcel = downloadOfficialExpensesRangeExcel;
+
+const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+
+export async function buildDownloadCenterSiteWorkbook(
+  sites: SiteRecord[],
+  startDate: string,
+  endDate: string,
+  branding: BusinessBrandingConfig = DEFAULT_BUSINESS_BRANDING
+): Promise<ExcelJS.Workbook> {
+  const data = buildDownloadCenterSiteExportData(sites, startDate, endDate);
+  const workbook = new ExcelJS.Workbook();
+  workbook.creator = branding.businessName;
+  workbook.created = new Date();
+  workbook.modified = new Date();
+
+  const sheet = workbook.addWorksheet('Site Details', {
+    views: [{ state: 'frozen', ySplit: 2 }],
+    pageSetup: {
+      orientation: 'landscape',
+      paperSize: 9,
+      fitToPage: true,
+      fitToWidth: 1,
+      fitToHeight: 0
+    }
+  });
+
+  const generatedDisplay = formatIsoDateToDisplayDDMMYYYY(new Date().toISOString().slice(0, 10));
+  sheet.mergeCells('A1:P1');
+  const titleCell = sheet.getCell('A1');
+  titleCell.value = `${branding.businessName.toUpperCase()} — SITE DETAILS EXPORT (${data.startDateDisplay} to ${data.endDateDisplay}) • Generated: ${generatedDisplay}`;
+  titleCell.font = { name: 'Calibri', size: 13, bold: true, color: { argb: 'FFFFFFFF' } };
+  titleCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0284C7' } };
+  titleCell.alignment = { vertical: 'middle', horizontal: 'center' };
+  sheet.getRow(1).height = 28;
+
+  const headers = [
+    'Site No.',
+    'Site Date',
+    'Customer Name',
+    'Contact Number',
+    'Site Address',
+    'Bill Book No.',
+    'Tank Type',
+    'Qty',
+    'Measurement',
+    'Capacity (L)',
+    'Rate per Tank (₹)',
+    'Row Total (₹)',
+    'Site Billing Total (₹)',
+    'Payment Mode',
+    'Paid Amount (₹)',
+    'Balance Due (₹)'
+  ];
+  const headerRow = sheet.getRow(2);
+  headerRow.values = headers;
+  headerRow.font = { name: 'Calibri', size: 11, bold: true, color: { argb: 'FFFFFFFF' } };
+  headerRow.height = 24;
+  headerRow.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true };
+  headerRow.eachCell((cell) => {
+    cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0369A1' } };
+  });
+
+  let rowIdx = 3;
+  for (const r of data.rows) {
+    const row = sheet.getRow(rowIdx);
+    row.values = [
+      r.siteNumber,
+      r.dateDisplay,
+      r.customerName,
+      r.contactNumber,
+      r.address,
+      r.billBookNumber,
+      r.tankType,
+      r.qty,
+      r.measurement,
+      r.capacityLitres,
+      r.ratePerTankRupees,
+      r.rowTotalRupees,
+      r.isPrimarySiteRow ? r.siteBillingTotalRupees : null,
+      r.isPrimarySiteRow ? r.paymentMode : '-',
+      r.isPrimarySiteRow ? r.paidAmountRupees : null,
+      r.isPrimarySiteRow ? r.balanceDueRupees : null
+    ];
+    row.font = { name: 'Calibri', size: 11 };
+    row.alignment = { vertical: 'middle', wrapText: true };
+    row.height = 22;
+    row.getCell(8).alignment = { vertical: 'middle', horizontal: 'center' };
+    row.getCell(10).numFmt = '#,##0';
+    [11, 12, 13, 15, 16].forEach((c) => {
+      if (row.getCell(c).value !== null) {
+        row.getCell(c).numFmt = '₹ #,##0.00';
+      }
+    });
+    rowIdx++;
+  }
+
+  const totalRow = sheet.getRow(rowIdx);
+  if (data.rows.length > 0) {
+    const endData = rowIdx - 1;
+    totalRow.values = [
+      'TOTAL',
+      `${data.siteCount} Sites`,
+      '', '', '', '', '',
+      { formula: `SUM(H3:H${endData})`, result: data.rows.reduce((s, r) => s + r.qty, 0) },
+      '', '', '',
+      { formula: `SUM(L3:L${endData})`, result: data.rows.reduce((s, r) => s + r.rowTotalRupees, 0) },
+      { formula: `SUM(M3:M${endData})`, result: data.totalBillingRupees },
+      '',
+      { formula: `SUM(O3:O${endData})`, result: data.totalPaidRupees },
+      { formula: `SUM(P3:P${endData})`, result: data.totalBalanceDueRupees }
+    ];
+  } else {
+    totalRow.values = ['TOTAL', '0 Sites', '', '', '', '', '', 0, '', '', '', 0, 0, '', 0, 0];
+  }
+  totalRow.font = { name: 'Calibri', size: 11, bold: true };
+  totalRow.height = 24;
+  totalRow.eachCell((cell, colNum) => {
+    cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF1F5F9' } };
+    if ([12, 13, 15, 16].includes(colNum)) cell.numFmt = '₹ #,##0.00';
+  });
+
+  autoFitSheetColumns(sheet, [10, 13, 22, 15, 22, 14, 10, 8, 16, 13, 16, 16, 18, 13, 16, 14]);
+  return workbook;
+}
+
+export async function buildDownloadCenterAccountWorkbook(
+  sites: SiteRecord[],
+  accounts: DailyAccountsRecord[],
+  startDate: string,
+  endDate: string,
+  branding: BusinessBrandingConfig = DEFAULT_BUSINESS_BRANDING
+): Promise<ExcelJS.Workbook> {
+  const data = buildDownloadCenterAccountExportData(sites, accounts, startDate, endDate);
+  const workbook = new ExcelJS.Workbook();
+  workbook.creator = branding.businessName;
+  workbook.created = new Date();
+  workbook.modified = new Date();
+
+  const sheet = workbook.addWorksheet('Account Details', {
+    views: [{ state: 'frozen', ySplit: 2 }],
+    pageSetup: {
+      orientation: 'landscape',
+      paperSize: 9,
+      fitToPage: true,
+      fitToWidth: 1,
+      fitToHeight: 0
+    }
+  });
+
+  const generatedDisplay = formatIsoDateToDisplayDDMMYYYY(new Date().toISOString().slice(0, 10));
+  sheet.mergeCells('A1:I1');
+  const titleCell = sheet.getCell('A1');
+  titleCell.value = `${branding.businessName.toUpperCase()} — ACCOUNT DETAILS EXPORT (${data.startDateDisplay} to ${data.endDateDisplay}) • Generated: ${generatedDisplay}`;
+  titleCell.font = { name: 'Calibri', size: 13, bold: true, color: { argb: 'FFFFFFFF' } };
+  titleCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0F172A' } };
+  titleCell.alignment = { vertical: 'middle', horizontal: 'center' };
+  sheet.getRow(1).height = 28;
+
+  const headers = [
+    'Transaction Date',
+    'Transaction Type',
+    'Category',
+    'Official Expense (₹)',
+    'Personal Expense (₹)',
+    'Income (₹)',
+    'Description / Reference',
+    'Payment Mode',
+    'Amount (₹)'
+  ];
+  const headerRow = sheet.getRow(2);
+  headerRow.values = headers;
+  headerRow.font = { name: 'Calibri', size: 11, bold: true, color: { argb: 'FFFFFFFF' } };
+  headerRow.height = 24;
+  headerRow.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true };
+  headerRow.eachCell((cell) => {
+    cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0369A1' } };
+  });
+
+  let rowIdx = 3;
+  for (const r of data.rows) {
+    const row = sheet.getRow(rowIdx);
+    row.values = [
+      r.dateDisplay,
+      r.transactionType,
+      r.category,
+      r.officialExpenseRupees,
+      r.personalExpenseRupees,
+      r.incomeRupees,
+      r.description,
+      r.paymentMode,
+      r.amountRupees
+    ];
+    row.font = { name: 'Calibri', size: 11 };
+    row.alignment = { vertical: 'middle', wrapText: true };
+    row.height = 21;
+    [4, 5, 6, 9].forEach((c) => {
+      row.getCell(c).numFmt = '₹ #,##0.00';
+    });
+    rowIdx++;
+  }
+
+  const endData = Math.max(3, rowIdx - 1);
+  const hasRows = data.rows.length > 0;
+
+  const summaryRows: Array<{ label: string; value: number; formula?: string; fill: string; color: string }> = [
+    {
+      label: 'TOTAL INCOME',
+      value: data.totalIncomeRupees,
+      formula: hasRows ? `SUM(F3:F${endData})` : undefined,
+      fill: 'FFDCFCE7',
+      color: 'FF15803D'
+    },
+    {
+      label: 'TOTAL OFFICIAL EXPENSE',
+      value: data.totalOfficialExpenseRupees,
+      formula: hasRows ? `SUM(D3:D${endData})` : undefined,
+      fill: 'FFE0F2FE',
+      color: 'FF0369A1'
+    },
+    {
+      label: 'TOTAL PERSONAL EXPENSE',
+      value: data.totalPersonalExpenseRupees,
+      formula: hasRows ? `SUM(E3:E${endData})` : undefined,
+      fill: 'FFCCFBF1',
+      color: 'FF0F766E'
+    },
+    {
+      label: 'TOTAL EXPENSE',
+      value: data.totalExpenseRupees,
+      formula: hasRows ? `I${rowIdx + 1} + I${rowIdx + 2}` : undefined,
+      fill: 'FFFEE2E2',
+      color: 'FFB91C1C'
+    },
+    {
+      label: 'NET BALANCE',
+      value: data.netBalanceRupees,
+      formula: hasRows ? `I${rowIdx} - I${rowIdx + 3}` : undefined,
+      fill: 'FFE2E8F0',
+      color: 'FF0F172A'
+    }
+  ];
+
+  summaryRows.forEach((sr, idx) => {
+    const r = sheet.getRow(rowIdx + idx);
+    r.values = [
+      sr.label,
+      '', '', '', '', '', '', '',
+      sr.formula ? { formula: sr.formula, result: sr.value } : sr.value
+    ];
+    r.font = { name: 'Calibri', size: 11, bold: true, color: { argb: sr.color } };
+    r.height = 23;
+    r.eachCell((cell, colNum) => {
+      cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: sr.fill } };
+      if (colNum === 9) cell.numFmt = '₹ #,##0.00';
+    });
+  });
+
+  autoFitSheetColumns(sheet, [16, 18, 22, 18, 18, 16, 36, 14, 18]);
+  return workbook;
+}
+
+export async function downloadDownloadCenterSiteExcel(
+  sites: SiteRecord[],
+  startDate: string,
+  endDate: string,
+  branding: BusinessBrandingConfig = DEFAULT_BUSINESS_BRANDING
+): Promise<FileSaveResult & { notificationResult?: PdfDownloadNotificationResult }> {
+  const fileName = buildDownloadCenterFileName('site', 'xlsx', startDate, endDate);
+  const workbook = await buildDownloadCenterSiteWorkbook(sites, startDate, endDate, branding);
+  const buffer = await workbook.xlsx.writeBuffer();
+  const blob = new Blob([buffer], { type: XLSX_MIME });
+  return saveDownloadCenterExportAndNotify({
+    fileName,
+    blob,
+    mimeType: XLSX_MIME
+  });
+}
+
+export async function downloadDownloadCenterAccountExcel(
+  sites: SiteRecord[],
+  accounts: DailyAccountsRecord[],
+  startDate: string,
+  endDate: string,
+  branding: BusinessBrandingConfig = DEFAULT_BUSINESS_BRANDING
+): Promise<FileSaveResult & { notificationResult?: PdfDownloadNotificationResult }> {
+  const fileName = buildDownloadCenterFileName('account', 'xlsx', startDate, endDate);
+  const workbook = await buildDownloadCenterAccountWorkbook(sites, accounts, startDate, endDate, branding);
+  const buffer = await workbook.xlsx.writeBuffer();
+  const blob = new Blob([buffer], { type: XLSX_MIME });
+  return saveDownloadCenterExportAndNotify({
+    fileName,
+    blob,
+    mimeType: XLSX_MIME
+  });
+}

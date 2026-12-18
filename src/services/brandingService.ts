@@ -4,12 +4,12 @@ import { BusinessBrandingConfig, BusinessBrandingData } from '../types/database'
 export const DEFAULT_BUSINESS_BRANDING: BusinessBrandingConfig = {
   id: 'business_branding',
   businessName: 'Vetri Water Solutions',
-  brandTagline: 'TANKRO / Vetri Water Solutions',
-  franchiseLabel: 'Franchise - Vetri Water Solutions',
+  brandTagline: 'Vetri Water Solutions',
+  franchiseLabel: '',
   serviceAreas: 'Perundurai, Avinashi & Tirupur',
   phoneNumber: '9994233342',
   servicesList: ['Water Tank Cleaning', 'Water Tank Protective Coating'],
-  thankYouMessage: 'Thank you for your business!',
+  thankYouMessage: 'Thank you for choosing Vetri Water Solutions.',
   authorizedSignatoryLabel: 'Authorized Signatory',
   logoDataUrl: null,
   signatureDataUrl: null
@@ -24,18 +24,27 @@ function notifyBrandingListeners(): void {
 export function normalizeBusinessBranding(
   raw?: Partial<BusinessBrandingData> | null
 ): BusinessBrandingConfig {
+  const cleanFranchise = String(raw?.franchiseLabel ?? DEFAULT_BUSINESS_BRANDING.franchiseLabel)
+    .replace(/[\r\n\t]+/g, ' ')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+  const cleanFooter = String(raw?.thankYouMessage ?? DEFAULT_BUSINESS_BRANDING.thankYouMessage)
+    .replace(/[\r\n\t]+/g, ' ')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+
   return {
     id: 'business_branding',
     businessName: raw?.businessName?.trim() || DEFAULT_BUSINESS_BRANDING.businessName,
     brandTagline: raw?.brandTagline?.trim() || DEFAULT_BUSINESS_BRANDING.brandTagline,
-    franchiseLabel: raw?.franchiseLabel?.trim() || DEFAULT_BUSINESS_BRANDING.franchiseLabel,
+    franchiseLabel: cleanFranchise,
     serviceAreas: raw?.serviceAreas?.trim() || DEFAULT_BUSINESS_BRANDING.serviceAreas,
     phoneNumber: raw?.phoneNumber?.trim() || DEFAULT_BUSINESS_BRANDING.phoneNumber,
     servicesList:
       Array.isArray(raw?.servicesList) && raw.servicesList.length > 0
         ? raw.servicesList.map((s) => String(s).trim()).filter(Boolean)
         : DEFAULT_BUSINESS_BRANDING.servicesList,
-    thankYouMessage: raw?.thankYouMessage?.trim() || DEFAULT_BUSINESS_BRANDING.thankYouMessage,
+    thankYouMessage: cleanFooter || DEFAULT_BUSINESS_BRANDING.thankYouMessage,
     authorizedSignatoryLabel:
       raw?.authorizedSignatoryLabel?.trim() || DEFAULT_BUSINESS_BRANDING.authorizedSignatoryLabel,
     logoDataUrl: raw?.logoDataUrl ?? null,

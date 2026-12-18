@@ -158,15 +158,15 @@ describe('Empirical Workbook Verification on Physical Disk File (VER-05 / DOC-00
     expect(siteSheet.getCell('A1').value).toContain('VETRI WATER SOLUTIONS');
 
     const row3 = siteSheet.getRow(3);
-    expect(String(row3.getCell(16).value)).toContain('Superseded');
+    expect(String(row3.getCell(15).value)).toContain('Superseded');
     expect(row3.getCell(11).font?.strike).toBe(true);
 
     const row4 = siteSheet.getRow(4);
-    expect(String(row4.getCell(16).value)).toContain('Corrected');
+    expect(String(row4.getCell(15).value)).toContain('Corrected');
     expect(row4.getCell(11).font?.strike).toBeFalsy();
 
     const summaryRow = siteSheet.getRow(6);
-    const finalSummaryVal = summaryRow.getCell(13).value as { formula: string; result: number };
+    const finalSummaryVal = summaryRow.getCell(12).value as { formula: string; result: number };
     expect(finalSummaryVal.formula).toContain('SUMIF');
     expect(finalSummaryVal.result).toBe(7000);
 

@@ -139,10 +139,7 @@ export const NotificationPanel: React.FC<NotificationPanelProps> = ({
                 <Bell className="w-5 h-5" />
               </div>
               <p className="text-xs font-bold text-slate-700">
-                No Annual Reminders This Month
-              </p>
-              <p className="text-[11px] text-slate-500 leading-relaxed">
-                Sites reaching their 1-year or annual cleaning anniversary appear here throughout their anniversary month.
+                No Annual Reminders
               </p>
             </div>
           ) : (

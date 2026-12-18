@@ -30,6 +30,8 @@ const REQUIRED_BACKUP_TABLES = [
   'accounts_daily',
   'accounts_audit_log',
   'invoices',
+  'invoice_payments',
+  'site_pending_payments',
   'invoice_number_locks',
   'service_reminders',
   'business_branding',
@@ -39,16 +41,25 @@ const REQUIRED_BACKUP_TABLES = [
 
 const EXPORTED_TABLES = [
   ...REQUIRED_BACKUP_TABLES,
-  'custom_reminders'
+  'site_pending_payments',
+  'custom_reminders',
+  'next_due_reminder_states',
+  'staff_members',
+  'staff_daily_attendance'
 ] as const;
 
 const DELETE_ORDER = [
   'backup_metadata',
   'deleted_records',
   'custom_reminders',
+  'next_due_reminder_states',
   'service_reminders',
+  'site_pending_payments',
+  'invoice_payments',
   'invoice_number_locks',
   'invoices',
+  'staff_daily_attendance',
+  'staff_members',
   'accounts_audit_log',
   'accounts_daily',
   'site_versions',
@@ -67,10 +78,15 @@ const INSERT_ORDER = [
   'sites',
   'site_versions',
   'accounts_daily',
+  'staff_members',
+  'staff_daily_attendance',
   'accounts_audit_log',
   'invoices',
+  'invoice_payments',
+  'site_pending_payments',
   'invoice_number_locks',
   'service_reminders',
+  'next_due_reminder_states',
   'custom_reminders',
   'deleted_records',
   'backup_metadata'
@@ -96,6 +112,7 @@ const TABLE_COLUMNS: Record<(typeof INSERT_ORDER)[number], readonly string[]> = 
   customers: [
     'customer_id',
     'sequence_number',
+    'customer_prefix',
     'customer_name',
     'primary_location',
     'contact_number',
@@ -125,6 +142,7 @@ const TABLE_COLUMNS: Record<(typeof INSERT_ORDER)[number], readonly string[]> = 
     'previous_version_id',
     'work_date',
     'calendar_year',
+    'customer_prefix',
     'customer_name',
     'location',
     'contact_number',
@@ -135,7 +153,11 @@ const TABLE_COLUMNS: Record<(typeof INSERT_ORDER)[number], readonly string[]> = 
     'tanks_json',
     'bill_value_paise',
     'discount_paise',
+    'extra_charges_json',
+    'extra_charges_paise',
     'final_value_paise',
+    'initial_paid_paise',
+    'next_due_cycle',
     'status',
     'is_latest_valid_version',
     'correction_reason',
@@ -148,6 +170,8 @@ const TABLE_COLUMNS: Record<(typeof INSERT_ORDER)[number], readonly string[]> = 
     'official_refreshment_paise',
     'official_transport_paise',
     'official_spares_ho_paise',
+    'official_custom_entries_json',
+    'official_custom_total_paise',
     'staff_attendance_count',
     'staff_attendance_expense_paise',
     'staff_salary_mode',
@@ -160,11 +184,33 @@ const TABLE_COLUMNS: Record<(typeof INSERT_ORDER)[number], readonly string[]> = 
     'personal_groceries_veg_milk_paise',
     'personal_lunch_dinner_paise',
     'personal_other_paise',
+    'personal_custom_entries_json',
+    'personal_custom_total_paise',
     'personal_notes',
     'total_personal_paise',
     'daily_grand_total_paise',
     'revisions_count',
     'is_deleted',
+    'created_at',
+    'updated_at'
+  ],
+  staff_members: [
+    'staff_id',
+    'staff_name',
+    'normalized_name',
+    'staff_type',
+    'is_active',
+    'created_at',
+    'updated_at'
+  ],
+  staff_daily_attendance: [
+    'attendance_id',
+    'entry_date',
+    'staff_id',
+    'staff_name_snapshot',
+    'staff_type',
+    'attendance_status',
+    'normalized_name',
     'created_at',
     'updated_at'
   ],
@@ -186,6 +232,7 @@ const TABLE_COLUMNS: Record<(typeof INSERT_ORDER)[number], readonly string[]> = 
     'site_year',
     'invoice_date',
     'invoice_date_time_iso',
+    'customer_prefix',
     'customer_name',
     'customer_location',
     'customer_contact',
@@ -193,10 +240,39 @@ const TABLE_COLUMNS: Record<(typeof INSERT_ORDER)[number], readonly string[]> = 
     'items_json',
     'subtotal_paise',
     'discount_paise',
+    'extra_charges_json',
+    'extra_charges_paise',
     'total_paise',
     'paid_paise',
     'due_paise',
     'branding_snapshot_json',
+    'is_deleted',
+    'created_at',
+    'updated_at'
+  ],
+  invoice_payments: [
+    'payment_id',
+    'invoice_id',
+    'site_id',
+    'customer_id',
+    'payment_date',
+    'payment_mode',
+    'amount_paise',
+    'notes',
+    'idempotency_key',
+    'is_deleted',
+    'created_at',
+    'updated_at'
+  ],
+  site_pending_payments: [
+    'payment_id',
+    'site_id',
+    'customer_id',
+    'payment_date',
+    'payment_mode',
+    'amount_paise',
+    'notes',
+    'idempotency_key',
     'is_deleted',
     'created_at',
     'updated_at'
@@ -236,6 +312,18 @@ const TABLE_COLUMNS: Record<(typeof INSERT_ORDER)[number], readonly string[]> = 
     'status',
     'completed_at',
     'created_at',
+    'updated_at'
+  ],
+  next_due_reminder_states: [
+    'due_event_key',
+    'customer_id',
+    'site_id',
+    'service_cycle',
+    'last_service_date',
+    'next_due_date',
+    'reminder_status',
+    'reminder_sent_at',
+    'notes',
     'updated_at'
   ],
   deleted_records: [
@@ -306,6 +394,8 @@ export class SqliteBackupRepository implements BackupRepository {
       sites: 'ORDER BY site_id ASC',
       site_versions: 'ORDER BY site_id ASC, version ASC',
       accounts_daily: 'ORDER BY entry_date ASC',
+      staff_members: 'ORDER BY staff_id ASC',
+      staff_daily_attendance: 'ORDER BY entry_date ASC, attendance_id ASC',
       accounts_audit_log: 'ORDER BY entry_date ASC, revision_number ASC',
       invoices: 'ORDER BY invoice_id ASC',
       invoice_number_locks: 'ORDER BY lock_id ASC',
@@ -600,7 +690,32 @@ export class SqliteBackupRepository implements BackupRepository {
               `Malformed row object inside table "${tableName}".`
             );
           }
-          const values = allowedCols.map((col) => toSqliteParam(row[col]));
+          const values = allowedCols.map((col) => {
+            if (col === 'customer_prefix' && row[col] === undefined) {
+              return '';
+            }
+            if (col === 'next_due_cycle' && (row[col] === undefined || row[col] === '')) {
+              return null;
+            }
+            if (col === 'extra_charges_json' && row[col] === undefined) {
+              return '[]';
+            }
+            if (col === 'extra_charges_paise' && row[col] === undefined) {
+              return 0;
+            }
+            if (col === 'initial_paid_paise' && row[col] === undefined) {
+              return null;
+            }
+            if (tableName === 'accounts_daily' && row[col] === undefined) {
+              if (col === 'official_custom_entries_json' || col === 'personal_custom_entries_json') {
+                return '[]';
+              }
+              if (col === 'official_custom_total_paise' || col === 'personal_custom_total_paise') {
+                return 0;
+              }
+            }
+            return toSqliteParam(row[col]);
+          });
           await tx.run(sql, values);
         }
         restoredCounts[tableName] = sortedRows.length;

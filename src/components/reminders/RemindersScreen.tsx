@@ -144,12 +144,9 @@ export const RemindersScreen: React.FC<RemindersScreenProps> = ({
               <BellRing className="w-4 h-4" />
             </div>
             <h1 className="text-base sm:text-xl font-black text-slate-900">
-              Service Reminders Center
+              Reminders
             </h1>
           </div>
-          <p className="text-[11px] sm:text-xs text-slate-500 mt-1">
-            Automatic annual tank cleaning anniversaries + custom offline follow-up reminders.
-          </p>
         </div>
 
         <button
@@ -250,7 +247,7 @@ export const RemindersScreen: React.FC<RemindersScreenProps> = ({
 
           {customReminders.length === 0 ? (
             <div className="py-10 text-center text-slate-400 text-xs">
-              No custom reminders yet. Click &quot;New Local Reminder&quot; to schedule a service follow-up.
+              No custom reminders.
             </div>
           ) : (
             <div className="space-y-2.5">

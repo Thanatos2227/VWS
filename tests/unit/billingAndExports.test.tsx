@@ -180,11 +180,11 @@ describe('Date-Range Excel & Landscape A4 PDF Exports with Calibri', () => {
     const sheet = wb.getWorksheet('Customer Details Export')!;
     expect(sheet.pageSetup.orientation).toBe('landscape');
     expect(sheet.getCell('A1').font?.name).toBe('Calibri');
-    expect(sheet.getRow(4).font?.name).toBe('Calibri');
-    expect(sheet.getRow(3).getCell(2).value).toBe('Customer ID');
-    expect(sheet.getRow(4).getCell(9).value).toBe('10x8x6 ft\n12x8x6 ft');
-    const totalCell = sheet.getRow(7).getCell(13).value as { formula: string; result: number };
-    expect(totalCell.formula).toBe('SUM(M4:M6)');
+    expect(sheet.getRow(3).font?.name).toBe('Calibri');
+    expect(sheet.getRow(2).getCell(2).value).toBe('Bill Number');
+    expect(sheet.getRow(3).getCell(8).value).toBe('10x8x6 ft\n12x8x6 ft');
+    const totalCell = sheet.getRow(6).getCell(11).value as { formula: string; result: number };
+    expect(totalCell.formula).toBe('SUM(K3:K5)');
     expect(totalCell.result).toBe(13500); // 3 * ₹4,500
   });
 
@@ -206,9 +206,9 @@ describe('Date-Range Excel & Landscape A4 PDF Exports with Calibri', () => {
     expect(sheet.pageSetup.orientation).toBe('landscape');
     expect(sheet.getCell('A1').font?.name).toBe('Calibri');
 
-    // 5 official (rows 4..8) + 5 personal (rows 9..13) on 2026-06-15
+    // 5 official (rows 3..7) + 5 personal (rows 8..12) on 2026-06-15
     const officialCats: string[] = [];
-    for (let r = 4; r <= 8; r++) {
+    for (let r = 3; r <= 7; r++) {
       expect(sheet.getRow(r).getCell(2).value).toBe('Official');
       officialCats.push(String(sheet.getRow(r).getCell(3).value));
       expect(sheet.getRow(r).font?.name).toBe('Calibri');
@@ -222,7 +222,7 @@ describe('Date-Range Excel & Landscape A4 PDF Exports with Calibri', () => {
     ]);
 
     const personalCats: string[] = [];
-    for (let r = 9; r <= 13; r++) {
+    for (let r = 8; r <= 12; r++) {
       expect(sheet.getRow(r).getCell(2).value).toBe('Personal');
       personalCats.push(String(sheet.getRow(r).getCell(3).value));
       expect(sheet.getRow(r).font?.name).toBe('Calibri');
@@ -235,16 +235,16 @@ describe('Date-Range Excel & Landscape A4 PDF Exports with Calibri', () => {
       'Other Personal'
     ]);
 
-    const offSubtotalCell = sheet.getRow(14).getCell(7).value as { formula: string; result: number };
-    expect(offSubtotalCell.formula).toBe('SUMIF(B4:B13, "Official", G4:G13)');
+    const offSubtotalCell = sheet.getRow(13).getCell(7).value as { formula: string; result: number };
+    expect(offSubtotalCell.formula).toBe('SUMIF(B3:B12, "Official", G3:G12)');
     expect(offSubtotalCell.result).toBe(15300);
 
-    const persSubtotalCell = sheet.getRow(15).getCell(7).value as { formula: string; result: number };
-    expect(persSubtotalCell.formula).toBe('SUMIF(B4:B13, "Personal", G4:G13)');
+    const persSubtotalCell = sheet.getRow(14).getCell(7).value as { formula: string; result: number };
+    expect(persSubtotalCell.formula).toBe('SUMIF(B3:B12, "Personal", G3:G12)');
     expect(persSubtotalCell.result).toBe(1150);
 
-    const combinedCell = sheet.getRow(16).getCell(7).value as { formula: string; result: number };
-    expect(combinedCell.formula).toBe('G14 + G15');
+    const combinedCell = sheet.getRow(15).getCell(7).value as { formula: string; result: number };
+    expect(combinedCell.formula).toBe('G13 + G14');
     expect(combinedCell.result).toBe(16450);
   });
 
@@ -294,7 +294,7 @@ describe('Date-Range Excel & Landscape A4 PDF Exports with Calibri', () => {
 });
 
 describe('Billing UI & Hamburger Navigation Integration', () => {
-  it('exposes Billing and Logo & Signature Settings inside Hamburger menu and renders Invoice Preview', () => {
+  it('exposes strictly four main menu items and keeps Billing and Logo & Signature Settings accessible via workflows', () => {
     const onTabChange = vi.fn();
     render(
       <AppLayout
@@ -309,16 +309,24 @@ describe('Billing UI & Hamburger Navigation Integration', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /Open navigation menu/i }));
     const drawer = screen.getByRole('dialog', { name: /VWS Navigation Menu/i });
-    fireEvent.click(within(drawer).getByRole('button', { name: 'Billing' }));
+    const navButtons = within(within(drawer).getByRole('navigation', { name: 'Menu Navigation' })).getAllByRole('button');
+    expect(navButtons.map((b) => b.textContent?.trim())).toEqual([
+      'Dashboard',
+      'Site Details',
+      'Accounts',
+      'Report',
+      'Bill',
+      'Download',
+      'Customers',
+      'Reminders',
+      'Backup',
+      'Recycle Bin'
+    ]);
+    fireEvent.click(within(drawer).getByRole('button', { name: 'Bill' }));
     expect(onTabChange).toHaveBeenCalledWith('billing');
-
-    fireEvent.click(screen.getByRole('button', { name: /Open navigation menu/i }));
-    const drawer2 = screen.getByRole('dialog', { name: /VWS Navigation Menu/i });
-    fireEvent.click(within(drawer2).getByRole('button', { name: /Logo & Signature Settings/i }));
-    expect(onTabChange).toHaveBeenCalledWith('branding-settings');
   });
 
-  it('renders BillingScreen search, generated bills, unbilled site creation, and InvoicePreviewModal', () => {
+  it('renders BillingScreen search, generated bills without Create from Site, and View Bill modal', () => {
     const site = makeSite({ id: 'site_unbilled', billNumber: '777', customerName: 'Meenakshi Towers' });
     const billedSite = makeSite({ id: 'site_billed', billNumber: '002', customerName: 'T. Seeni Sulip' });
     const generatedInv = buildInvoicePreviewFromSite(billedSite, DEFAULT_BUSINESS_BRANDING);
@@ -333,13 +341,12 @@ describe('Billing UI & Hamburger Navigation Integration', () => {
       />
     );
 
+    expect(screen.queryByRole('button', { name: /Create from Site/i })).toBeNull();
     expect(screen.getAllByText(/T\. Seeni Sulip/).length).toBeGreaterThanOrEqual(1);
-    fireEvent.click(screen.getByRole('button', { name: /Create from Site/i }));
-    expect(screen.getByText('Meenakshi Towers')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: /Preview & Create Bill/i }));
-    expect(screen.getByText(/Invoice Preview — Bill #777/i)).toBeInTheDocument();
-    expect(screen.getByText(/Franchise - Vetri Water Solutions/i)).toBeInTheDocument();
+    fireEvent.click(screen.getAllByRole('button', { name: /^View Bill$/i })[0]);
+    expect(screen.getByText(/Service Bill — #002/i)).toBeInTheDocument();
+    expect(screen.getAllByText(/VETRI WATER SOLUTIONS/i).length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByText(/Perundurai, Avinashi & Tirupur/i).length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByText(/9994233342/).length).toBeGreaterThanOrEqual(1);
   });

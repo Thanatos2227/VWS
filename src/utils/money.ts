@@ -22,6 +22,28 @@ export function formatIndianRupees(amountInRupees: number): string {
   }).format(amountInRupees);
 }
 
+/**
+ * Rounds a rupee amount to the nearest whole integer rupee for display-only bill formatting.
+ */
+export function roundRupeesToNearestInteger(amountInRupees: number): number {
+  if (!Number.isFinite(amountInRupees)) return 0;
+  const normalized = Number(amountInRupees.toFixed(6));
+  const rounded = Math.round(normalized);
+  return Object.is(rounded, -0) ? 0 : rounded;
+}
+
+
+export function formatBillIntegerRupees(amountInRupees: number): string {
+  if (!Number.isFinite(amountInRupees)) return '₹0';
+  const rounded = roundRupeesToNearestInteger(amountInRupees);
+  return new Intl.NumberFormat('en-IN', {
+    style: 'currency',
+    currency: 'INR',
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 0,
+  }).format(rounded);
+}
+
 export function calculateFinalValue(billValue: number, discount: number = 0): {
   finalValue: number;
   isValid: boolean;

@@ -1,40 +1,47 @@
 
 import React, { useState, useEffect, useMemo, useRef } from 'react';
-import { DailyAccountsRecord, BusinessBrandingConfig, AuditLogEntry } from '../../types/database';
+import {
+  DailyAccountsRecord,
+  BusinessBrandingConfig,
+  AuditLogEntry,
+  InvoicePaymentRecord,
+  StaffDailyAttendanceEntry
+} from '../../types/database';
 import {
   OfficialExpenseFormData,
   PersonalExpenseFormData,
-  fetchAccountsForDateRange,
   getDailyAccountAuditLog,
+  getDailyAccountForDate,
   saveDailyAccounts
 } from '../../services/accountService';
-import { getDatabaseInitState } from '../../db/sqliteConnection';
+import {
+  formatIsoDateToDisplayDDMMYYYY,
+  formatIsoMonthShortLabel,
+  formatIsoMonthToDisplayMMYYYY,
+  getKolkataDateString
+} from '../../utils/kolkataDate';
+import { DateMonthArrowNavigator } from '../common/DateMonthArrowNavigator';
 import {
   generateOperationIdempotencyKey
 } from '../../utils/idempotency';
 import { toPaise, toRupees, formatIndianRupees, checkFinancialWarningCeilings } from '../../utils/money';
-import { describeFileSaveOutcome } from '../../utils/fileDownloader';
-import { DateRangeExportBar } from '../common/DateRangeExportBar';
 import {
-  downloadDailyLedgerRangeExcel,
-  filterAccountsByDateRange
-} from '../../services/excelService';
-import { downloadDailyLedgerRangePdf } from '../../services/pdfService';
-import { DEFAULT_BUSINESS_BRANDING } from '../../services/brandingService';
-import { 
-  Wallet, 
-  Calendar, 
-  Save, 
-  Users, 
-  Coffee, 
-  Truck, 
-  Wrench, 
-  ShoppingBag, 
-  Utensils, 
-  CheckCircle2, 
-  AlertTriangle, 
-  Loader2, 
-  Receipt,
+  type CustomExpenseFormRow,
+  resolveOfficialFormRows,
+  resolvePersonalFormRows
+} from '../../utils/expenseCategories';
+import { deduplicatePaymentHistory } from '../../utils/dashboardAnalytics';
+import {
+  Wallet,
+  Calendar,
+  Save,
+  Wrench,
+  ShoppingBag,
+  CheckCircle2,
+  AlertTriangle,
+  Loader2,
+  Plus,
+  Trash2,
   History,
   X
 } from 'lucide-react';
@@ -42,183 +49,251 @@ import {
 interface AccountsScreenProps {
   selectedYear: number;
   accounts: DailyAccountsRecord[];
+  paymentHistory?: InvoicePaymentRecord[];
   branding?: BusinessBrandingConfig;
   initialSelectedDate?: string;
+  onYearChange?: (year: number) => void;
 }
 
 export const AccountsScreen: React.FC<AccountsScreenProps> = ({
   selectedYear,
   accounts,
-  branding = DEFAULT_BUSINESS_BRANDING,
-  initialSelectedDate
+  paymentHistory = [],
+  initialSelectedDate,
+  onYearChange
 }) => {
+  const todayIst = getKolkataDateString();
   const [selectedDate, setSelectedDate] = useState<string>(
-    initialSelectedDate || new Date().toISOString().slice(0, 10)
+    initialSelectedDate || todayIst
   );
   const [auditModalDate, setAuditModalDate] = useState<string | null>(null);
   const [auditEntries, setAuditEntries] = useState<AuditLogEntry[]>([]);
   const [loadingAudit, setLoadingAudit] = useState(false);
 
-  const [viewMode, setViewMode] = useState<'daily-entry' | 'annual-ledger'>('daily-entry');
+  const [viewMode, setViewMode] = useState<'daily-entry' | 'consolidated'>('daily-entry');
 
-  const [offRefreshment, setOffRefreshment] = useState<number | ''>('');
-  const [offTransport, setOffTransport] = useState<number | ''>('');
-  const [offSparesHO, setOffSparesHO] = useState<number | ''>('');
-  const [offStaffAttendanceCount, setOffStaffAttendanceCount] = useState<number | ''>('');
-  const [offStaffAttendanceExpense, setOffStaffAttendanceExpense] = useState<number | ''>('');
-  const [offSalaryMode, setOffSalaryMode] = useState<'combined' | 'individual'>('combined');
-  const [offStaffSalary, setOffStaffSalary] = useState<number | ''>('');
-  const [individualSalaryEntries, setIndividualSalaryEntries] = useState<Array<{ name: string; amount: number | '' }>>([]);
+  const [officialCustomEntries, setOfficialCustomEntries] = useState<CustomExpenseFormRow[]>([]);
+  const [preservedHistoricalAttendance, setPreservedHistoricalAttendance] = useState<{
+    count: number;
+    expensePaise: number;
+    entries?: StaffDailyAttendanceEntry[];
+  }>({ count: 0, expensePaise: 0 });
+  const [preservedHistoricalSalary, setPreservedHistoricalSalary] = useState<{
+    mode: 'COMBINED' | 'INDIVIDUAL';
+    salaryPaise: number;
+    entries: Array<{ id: string; staffName: string; amountPaise: number; notes?: string }>;
+  }>({ mode: 'COMBINED', salaryPaise: 0, entries: [] });
   const [offNotes, setOffNotes] = useState<string>('');
 
-  const [persTransport, setPersTransport] = useState<number | ''>('');
-  const [persRefreshment, setPersRefreshment] = useState<number | ''>('');
-  const [persGroceriesVegMilk, setPersGroceriesVegMilk] = useState<number | ''>('');
-  const [persLunchDinner, setPersLunchDinner] = useState<number | ''>('');
-  const [persOther, setPersOther] = useState<number | ''>('');
+  const [personalCustomEntries, setPersonalCustomEntries] = useState<CustomExpenseFormRow[]>([]);
   const [persNotes, setPersNotes] = useState<string>('');
 
-  const [incrementalField, setIncrementalField] = useState<string | null>(null);
-  const [incrementalAmount, setIncrementalAmount] = useState<number | ''>('');
-
   const [saving, setSaving] = useState<boolean>(false);
+  const [savedSignature, setSavedSignature] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [warningMessage, setWarningMessage] = useState<string | null>(null);
   const pendingIdempotencyKeyRef = useRef<string | null>(null);
   const errorBannerRef = useRef<HTMLDivElement | null>(null);
+  const saveConfirmTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const expenseRowSeqRef = useRef<number>(0);
+  const lastLoadedDateRef = useRef<string | null>(null);
+  const skipNextSameDateReloadRef = useRef<boolean>(false);
 
-  useEffect(() => {
-    const existing = accounts.find((a) => a.entryDate === selectedDate);
+  const nextExpenseRowId = (prefix: 'off' | 'pers') => {
+    expenseRowSeqRef.current += 1;
+    return `${prefix}_${Date.now().toString(36)}_${expenseRowSeqRef.current}`;
+  };
+
+  const applyLoadedRecordToForm = (existing: DailyAccountsRecord | null | undefined) => {
     if (existing) {
-      setOffRefreshment(toRupees(existing.official.refreshmentPaise) || '');
-      setOffTransport(toRupees(existing.official.transportPaise) || '');
-      setOffSparesHO(toRupees(existing.official.sparesHOPaise) || '');
-      setOffStaffAttendanceCount(existing.official.staffAttendanceCount || '');
-      setOffStaffAttendanceExpense(toRupees(existing.official.staffAttendanceExpensePaise) || '');
-      setOffStaffSalary(toRupees(existing.official.staffSalaryPaise) || '');
-      if (existing.official.salaryEntries && existing.official.salaryEntries.length > 0) {
-        setOffSalaryMode('individual');
-        setIndividualSalaryEntries(
-          existing.official.salaryEntries.map((entry) => ({
-            name: entry.staffName || '',
-            amount: toRupees(entry.amountPaise) || ''
-          }))
-        );
-      } else {
-        setOffSalaryMode('combined');
-        setIndividualSalaryEntries([]);
-      }
+      setOfficialCustomEntries(resolveOfficialFormRows(existing.official));
+      setPreservedHistoricalAttendance({
+        count: Math.max(0, Math.round(Number(existing.official.staffAttendanceCount) || 0)),
+        expensePaise: Math.max(0, Math.round(Number(existing.official.staffAttendanceExpensePaise) || 0)),
+        ...(Array.isArray(existing.official.attendanceEntries) && existing.official.attendanceEntries.length > 0
+          ? { entries: existing.official.attendanceEntries }
+          : {})
+      });
+      setPreservedHistoricalSalary({
+        mode:
+          Array.isArray(existing.official.salaryEntries) &&
+          existing.official.salaryEntries.length > 0
+            ? 'INDIVIDUAL'
+            : 'COMBINED',
+        salaryPaise: Math.max(0, Math.round(Number(existing.official.staffSalaryPaise) || 0)),
+        entries: Array.isArray(existing.official.salaryEntries)
+          ? existing.official.salaryEntries.map((entry, idx) => ({
+              id: `sal_${idx + 1}`,
+              staffName: entry.staffName || '',
+              amountPaise: Math.max(0, Math.round(Number(entry.amountPaise) || 0)),
+              ...(entry.notes ? { notes: entry.notes } : {})
+            }))
+          : []
+      });
       setOffNotes(existing.official.notes || '');
 
-      setPersTransport(toRupees(existing.personal.transportPaise) || '');
-      setPersRefreshment(toRupees(existing.personal.refreshmentPaise) || '');
-      setPersGroceriesVegMilk(toRupees(existing.personal.groceriesVegMilkPaise) || '');
-      setPersLunchDinner(toRupees(existing.personal.lunchDinnerPaise) || '');
-      setPersOther(toRupees(existing.personal.otherPaise) || '');
+      setPersonalCustomEntries(resolvePersonalFormRows(existing.personal));
       setPersNotes(existing.personal.notes || '');
     } else {
-      setOffRefreshment('');
-      setOffTransport('');
-      setOffSparesHO('');
-      setOffStaffAttendanceCount('');
-      setOffStaffAttendanceExpense('');
-      setOffStaffSalary('');
-      setOffSalaryMode('combined');
-      setIndividualSalaryEntries([]);
+      setOfficialCustomEntries([]);
+      setPreservedHistoricalAttendance({ count: 0, expensePaise: 0 });
+      setPreservedHistoricalSalary({ mode: 'COMBINED', salaryPaise: 0, entries: [] });
       setOffNotes('');
 
-      setPersTransport('');
-      setPersRefreshment('');
-      setPersGroceriesVegMilk('');
-      setPersLunchDinner('');
-      setPersOther('');
+      setPersonalCustomEntries([]);
       setPersNotes('');
     }
-    setSuccessMessage(null);
-    setErrorMessage(null);
-    setWarningMessage(null);
-    pendingIdempotencyKeyRef.current = null;
+  };
+
+  useEffect(() => {
+    let active = true;
+    const existing = accounts.find((a) => a.entryDate === selectedDate);
+    const isDateChanged = lastLoadedDateRef.current !== selectedDate;
+    lastLoadedDateRef.current = selectedDate;
+
+    if (isDateChanged) {
+      if (saveConfirmTimerRef.current) {
+        clearTimeout(saveConfirmTimerRef.current);
+        saveConfirmTimerRef.current = null;
+      }
+      skipNextSameDateReloadRef.current = false;
+      applyLoadedRecordToForm(existing);
+      setSavedSignature(null);
+      setSuccessMessage(null);
+      setErrorMessage(null);
+      setWarningMessage(null);
+      pendingIdempotencyKeyRef.current = null;
+    } else if (skipNextSameDateReloadRef.current) {
+      skipNextSameDateReloadRef.current = false;
+    } else {
+      applyLoadedRecordToForm(existing);
+    }
+
+    if (!existing && isDateChanged && /^\d{4}-\d{2}-\d{2}$/.test(selectedDate)) {
+      getDailyAccountForDate(selectedDate)
+        .then((fetched) => {
+          if (active && fetched && fetched.entryDate === selectedDate) {
+            applyLoadedRecordToForm(fetched);
+          }
+        })
+        .catch(() => {
+          // Safe fallback when running in mock-prop environment without initialized SQLite
+        });
+    }
+
+    return () => {
+      active = false;
+    };
   }, [selectedDate, accounts]);
 
-  const numOffRef = Number(offRefreshment) || 0;
-  const numOffTrans = Number(offTransport) || 0;
-  const numOffSpares = Number(offSparesHO) || 0;
-  const numOffAttExp = Number(offStaffAttendanceExpense) || 0;
-  
-  const numOffSalary = offSalaryMode === 'individual'
-    ? individualSalaryEntries.reduce((sum, item) => sum + (Number(item.amount) || 0), 0)
-    : Number(offStaffSalary) || 0;
+  useEffect(() => {
+    return () => {
+      if (saveConfirmTimerRef.current) {
+        clearTimeout(saveConfirmTimerRef.current);
+        saveConfirmTimerRef.current = null;
+      }
+    };
+  }, []);
 
-  const dailyOfficialTotal = numOffRef + numOffTrans + numOffSpares + numOffAttExp + numOffSalary;
-
-  const numPersTrans = Number(persTransport) || 0;
-  const numPersRef = Number(persRefreshment) || 0;
-  const numPersGroc = Number(persGroceriesVegMilk) || 0;
-  const numPersLunch = Number(persLunchDinner) || 0;
-  const numPersOther = Number(persOther) || 0;
-
-  const dailyPersonalTotal = numPersTrans + numPersRef + numPersGroc + numPersLunch + numPersOther;
-  const dailyGrandTotal = dailyOfficialTotal + dailyPersonalTotal;
-
-  const handleAddSalaryPerson = () => {
-    setIndividualSalaryEntries([...individualSalaryEntries, { name: '', amount: '' }]);
-  };
-
-  const handleUpdateSalaryPerson = (index: number, field: 'name' | 'amount', val: string | number) => {
-    const updated = [...individualSalaryEntries];
-    if (field === 'name') {
-      updated[index].name = String(val);
-    } else {
-      updated[index].amount = val === '' ? '' : Number(val);
+  const handleSelectDateWithYearSync = (nextDate: string) => {
+    setSelectedDate(nextDate);
+    const nextYear = Number(nextDate.slice(0, 4));
+    if (onYearChange && Number.isInteger(nextYear) && nextYear >= 2000 && nextYear <= 2100 && nextYear !== selectedYear) {
+      onYearChange(nextYear);
     }
-    setIndividualSalaryEntries(updated);
   };
 
-  const handleRemoveSalaryPerson = (index: number) => {
-    setIndividualSalaryEntries(individualSalaryEntries.filter((_, i) => i !== index));
+  const offCustomPaise = officialCustomEntries.reduce((sum, item) => {
+    const amt = Number(item.amount);
+    return Number.isFinite(amt) && amt > 0 ? sum + toPaise(amt) : sum;
+  }, 0);
+  const numOffCustom = toRupees(offCustomPaise);
+
+  const preservedSalaryPaise =
+    preservedHistoricalSalary.salaryPaise > 0
+      ? preservedHistoricalSalary.salaryPaise
+      : preservedHistoricalSalary.entries.reduce((sum, item) => sum + (Number(item.amountPaise) || 0), 0);
+
+  const dailyOfficialTotal = toRupees(
+    offCustomPaise +
+      preservedHistoricalAttendance.expensePaise +
+      preservedSalaryPaise
+  );
+
+  const persCustomPaise = personalCustomEntries.reduce((sum, item) => {
+    const amt = Number(item.amount);
+    return Number.isFinite(amt) && amt > 0 ? sum + toPaise(amt) : sum;
+  }, 0);
+  const dailyPersonalTotal = toRupees(persCustomPaise);
+  const dailyGrandTotal = toRupees(toPaise(dailyOfficialTotal) + persCustomPaise);
+
+  const handleAddOfficialEntry = () => {
+    setOfficialCustomEntries((prev) => [
+      ...prev,
+      { id: nextExpenseRowId('off'), categoryName: '', amount: '' }
+    ]);
   };
 
-  const applyIncrementalAdd = () => {
-    if (!incrementalField || Number(incrementalAmount) <= 0) return;
-    const addVal = Number(incrementalAmount);
-
-    switch (incrementalField) {
-      case 'offRefreshment':
-        setOffRefreshment((prev) => (Number(prev) || 0) + addVal);
-        break;
-      case 'offTransport':
-        setOffTransport((prev) => (Number(prev) || 0) + addVal);
-        break;
-      case 'offSparesHO':
-        setOffSparesHO((prev) => (Number(prev) || 0) + addVal);
-        break;
-      case 'offStaffAttendanceExpense':
-        setOffStaffAttendanceExpense((prev) => (Number(prev) || 0) + addVal);
-        break;
-      case 'persTransport':
-        setPersTransport((prev) => (Number(prev) || 0) + addVal);
-        break;
-      case 'persRefreshment':
-        setPersRefreshment((prev) => (Number(prev) || 0) + addVal);
-        break;
-      case 'persGroceriesVegMilk':
-        setPersGroceriesVegMilk((prev) => (Number(prev) || 0) + addVal);
-        break;
-      case 'persLunchDinner':
-        setPersLunchDinner((prev) => (Number(prev) || 0) + addVal);
-        break;
-      case 'persOther':
-        setPersOther((prev) => (Number(prev) || 0) + addVal);
-        break;
-    }
-
-    setIncrementalField(null);
-    setIncrementalAmount('');
+  const handleUpdateOfficialEntry = (
+    index: number,
+    field: 'categoryName' | 'amount',
+    value: string
+  ) => {
+    setOfficialCustomEntries((prev) =>
+      prev.map((row, i) => {
+        if (i !== index) return row;
+        if (field === 'categoryName') {
+          return { ...row, categoryName: value };
+        }
+        return { ...row, amount: value === '' ? '' : Number(value) };
+      })
+    );
   };
+
+  const handleRemoveOfficialEntry = (index: number) => {
+    setOfficialCustomEntries((prev) => prev.filter((_, i) => i !== index));
+  };
+
+  const handleAddPersonalEntry = () => {
+    setPersonalCustomEntries((prev) => [
+      ...prev,
+      { id: nextExpenseRowId('pers'), categoryName: '', amount: '' }
+    ]);
+  };
+
+  const handleUpdatePersonalEntry = (
+    index: number,
+    field: 'categoryName' | 'amount',
+    value: string
+  ) => {
+    setPersonalCustomEntries((prev) =>
+      prev.map((row, i) => {
+        if (i !== index) return row;
+        if (field === 'categoryName') {
+          return { ...row, categoryName: value };
+        }
+        return { ...row, amount: value === '' ? '' : Number(value) };
+      })
+    );
+  };
+
+  const handleRemovePersonalEntry = (index: number) => {
+    setPersonalCustomEntries((prev) => prev.filter((_, i) => i !== index));
+  };
+
+  const currentAccountsSignature = JSON.stringify({
+    selectedDate,
+    officialCustomEntries,
+    offNotes,
+    personalCustomEntries,
+    persNotes
+  });
+  const isSavedUnchanged = Boolean(savedSignature && savedSignature === currentAccountsSignature);
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (saving || isSavedUnchanged) return;
     setErrorMessage(null);
     setSuccessMessage(null);
     setWarningMessage(null);
@@ -228,20 +303,29 @@ export const AccountsScreen: React.FC<AccountsScreenProps> = ({
       return;
     }
 
-    if (offSalaryMode === 'individual') {
-      const seenStaffNames = new Set<string>();
-      for (let i = 0; i < individualSalaryEntries.length; i++) {
-        const entry = individualSalaryEntries[i];
-        if (Number(entry.amount) > 0) {
-          const normalizedStaffName = (entry.name.trim() || `Staff ${i + 1}`).toLowerCase();
-          if (seenStaffNames.has(normalizedStaffName)) {
-            setErrorMessage(
-              `Duplicate staff name "${entry.name.trim() || `Staff ${i + 1}`}" in individual salary entries. Please combine or rename duplicate staff entries before saving.`
-            );
-            return;
-          }
-          seenStaffNames.add(normalizedStaffName);
-        }
+    for (let i = 0; i < officialCustomEntries.length; i++) {
+      const row = officialCustomEntries[i];
+      if (!row.categoryName.trim()) {
+        setErrorMessage(`Please enter a category name for Official expense row #${i + 1}.`);
+        return;
+      }
+      const amt = Number(row.amount);
+      if (row.amount === '' || !Number.isFinite(amt) || amt < 0) {
+        setErrorMessage(`Please enter a valid non-negative amount for Official "${row.categoryName.trim()}".`);
+        return;
+      }
+    }
+
+    for (let i = 0; i < personalCustomEntries.length; i++) {
+      const row = personalCustomEntries[i];
+      if (!row.categoryName.trim()) {
+        setErrorMessage(`Please enter a category name for Personal expense row #${i + 1}.`);
+        return;
+      }
+      const amt = Number(row.amount);
+      if (row.amount === '' || !Number.isFinite(amt) || amt < 0) {
+        setErrorMessage(`Please enter a valid non-negative amount for Personal "${row.categoryName.trim()}".`);
+        return;
       }
     }
 
@@ -261,36 +345,46 @@ export const AccountsScreen: React.FC<AccountsScreenProps> = ({
       }
 
       const mappedSalaryEntries =
-        offSalaryMode === 'individual'
-          ? individualSalaryEntries
-              .filter((item) => Number(item.amount) > 0)
-              .map((item, idx) => ({
-                id: `sal_${idx + 1}`,
-                staffName: item.name.trim() || `Staff ${idx + 1}`,
-                amountPaise: toPaise(Number(item.amount))
-              }))
+        preservedHistoricalSalary.mode === 'INDIVIDUAL' && preservedHistoricalSalary.entries.length > 0
+          ? preservedHistoricalSalary.entries
           : undefined;
 
       const officialData: OfficialExpenseFormData = {
-        refreshment: numOffRef,
-        transport: numOffTrans,
-        sparesHO: numOffSpares,
-        staffAttendanceCount: Number(offStaffAttendanceCount) || 0,
-        staffAttendanceExpense: numOffAttExp,
-        staffSalary: numOffSalary,
+        refreshment: 0,
+        transport: 0,
+        sparesHO: 0,
+        customEntries: officialCustomEntries.map((row) => ({
+          id: row.id,
+          categoryName: row.categoryName.trim(),
+          amount: Number(row.amount) || 0
+        })),
+        staffAttendanceCount: preservedHistoricalAttendance.count,
+        staffAttendanceExpense: toRupees(preservedHistoricalAttendance.expensePaise),
+        ...(preservedHistoricalAttendance.entries
+          ? { attendanceEntries: preservedHistoricalAttendance.entries }
+          : {}),
+        staffSalary: toRupees(preservedSalaryPaise),
         salaryEntries: mappedSalaryEntries,
         notes: offNotes
       };
 
       const personalData: PersonalExpenseFormData = {
-        transport: numPersTrans,
-        refreshment: numPersRef,
-        groceriesVegMilk: numPersGroc,
-        lunchDinner: numPersLunch,
-        other: numPersOther,
+        transport: 0,
+        refreshment: 0,
+        groceriesVegMilk: 0,
+        lunchDinner: 0,
+        other: 0,
+        customEntries: personalCustomEntries.map((row) => ({
+          id: row.id,
+          categoryName: row.categoryName.trim(),
+          amount: Number(row.amount) || 0
+        })),
         notes: persNotes
       };
 
+      void numOffCustom;
+
+      skipNextSameDateReloadRef.current = true;
       await saveDailyAccounts(
         selectedDate,
         officialData,
@@ -301,9 +395,19 @@ export const AccountsScreen: React.FC<AccountsScreenProps> = ({
       );
 
       pendingIdempotencyKeyRef.current = null;
-      setSuccessMessage(`Daily accounts for ${selectedDate} saved successfully.`);
-      setTimeout(() => setSuccessMessage(null), 4000);
+      setSavedSignature(currentAccountsSignature);
+      if (saveConfirmTimerRef.current) {
+        clearTimeout(saveConfirmTimerRef.current);
+        saveConfirmTimerRef.current = null;
+      }
+      setSuccessMessage('Saved successfully');
+      saveConfirmTimerRef.current = setTimeout(() => {
+        saveConfirmTimerRef.current = null;
+        setSuccessMessage(null);
+        setSavedSignature(null);
+      }, 2000);
     } catch (err: unknown) {
+      skipNextSameDateReloadRef.current = false;
       const msg = err instanceof Error ? err.message : 'Unexpected error while saving daily accounts.';
       setErrorMessage(msg);
       errorBannerRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
@@ -319,13 +423,9 @@ export const AccountsScreen: React.FC<AccountsScreenProps> = ({
     }
   }, [initialSelectedDate]);
 
-  const annualSummary = useMemo(() => {
+  const consolidatedSummary = useMemo(() => {
     let offTotal = 0;
     let persTotal = 0;
-    let attDays = 0;
-    let attHeadcount = 0;
-    let attExpensePaise = 0;
-    let salaryPaise = 0;
     const byMonth = new Map<
       string,
       {
@@ -333,35 +433,23 @@ export const AccountsScreen: React.FC<AccountsScreenProps> = ({
         daysCount: number;
         officialPaise: number;
         personalPaise: number;
-        grandTotalPaise: number;
-        attendanceCount: number;
       }
     >();
 
     accounts.forEach((a) => {
       offTotal += a.official.totalOfficialPaise;
       persTotal += a.personal.totalPersonalPaise;
-      if (a.official.staffAttendanceCount > 0 || a.official.staffAttendanceExpensePaise > 0) {
-        attDays += 1;
-        attHeadcount += a.official.staffAttendanceCount || 0;
-        attExpensePaise += a.official.staffAttendanceExpensePaise || 0;
-      }
-      salaryPaise += a.official.staffSalaryPaise || 0;
 
       const monthKey = a.entryDate.slice(0, 7);
       const prev = byMonth.get(monthKey) || {
         month: monthKey,
         daysCount: 0,
         officialPaise: 0,
-        personalPaise: 0,
-        grandTotalPaise: 0,
-        attendanceCount: 0
+        personalPaise: 0
       };
       prev.daysCount += 1;
       prev.officialPaise += a.official.totalOfficialPaise;
       prev.personalPaise += a.personal.totalPersonalPaise;
-      prev.grandTotalPaise += a.dailyGrandTotalPaise;
-      prev.attendanceCount += a.official.staffAttendanceCount || 0;
       byMonth.set(monthKey, prev);
     });
 
@@ -370,11 +458,6 @@ export const AccountsScreen: React.FC<AccountsScreenProps> = ({
     return {
       officialRupees: toRupees(offTotal),
       personalRupees: toRupees(persTotal),
-      grandTotalRupees: toRupees(offTotal + persTotal),
-      attDays,
-      attHeadcount,
-      attExpenseRupees: toRupees(attExpensePaise),
-      salaryRupees: toRupees(salaryPaise),
       monthlyRows
     };
   }, [accounts]);
@@ -392,6 +475,53 @@ export const AccountsScreen: React.FC<AccountsScreenProps> = ({
     }
   };
 
+  const renderExpenseRows = (
+    kind: 'official' | 'personal',
+    rows: CustomExpenseFormRow[],
+    focusBorderClass: string,
+    onUpdate: (index: number, field: 'categoryName' | 'amount', value: string) => void,
+    onRemove: (index: number) => void
+  ) => {
+    const labelPrefix = kind === 'official' ? 'Official' : 'Personal';
+    return rows.map((row, idx) => (
+      <div
+        key={row.id}
+        data-testid={`${kind}-expense-row-${idx}`}
+        className="flex flex-nowrap items-center gap-1.5 p-2 bg-slate-50 border border-slate-200 rounded-xl w-full"
+      >
+        <input
+          type="text"
+          aria-label={`${labelPrefix} Category Name ${idx + 1}`}
+          placeholder="Category Name"
+          title={row.categoryName || ''}
+          value={row.categoryName}
+          onChange={(e) => onUpdate(idx, 'categoryName', e.target.value)}
+          className={`flex-1 min-w-0 px-2.5 py-2 bg-white border border-slate-200 rounded-lg text-xs font-bold text-slate-800 outline-none ${focusBorderClass}`}
+        />
+        <input
+          type="number"
+          step="any"
+          min="0"
+          aria-label={`${labelPrefix} Amount ${idx + 1}`}
+          placeholder="Amount (₹)"
+          value={row.amount}
+          onChange={(e) => onUpdate(idx, 'amount', e.target.value)}
+          className={`w-20 sm:w-24 shrink-0 px-2 py-2 bg-white border border-slate-200 rounded-lg text-xs font-bold text-slate-800 text-right outline-none ${focusBorderClass} tabular-nums`}
+        />
+        <button
+          type="button"
+          data-testid={`remove-${kind}-expense-${idx}`}
+          onClick={() => onRemove(idx)}
+          aria-label="Remove"
+          title="Remove"
+          className="w-8 h-8 shrink-0 bg-red-50 hover:bg-red-100 text-red-700 rounded-lg inline-flex items-center justify-center transition-colors"
+        >
+          <Trash2 className="w-4 h-4" />
+        </button>
+      </div>
+    ));
+  };
+
   return (
     <div className="space-y-3.5 sm:space-y-5 min-w-0">
       
@@ -402,12 +532,9 @@ export const AccountsScreen: React.FC<AccountsScreenProps> = ({
               <Wallet className="w-4 h-4" />
             </div>
             <h1 className="text-base sm:text-xl font-black text-slate-900 leading-snug break-words min-w-0">
-              Daily Accounts & Expense Ledger
+              Daily Accounts
             </h1>
           </div>
-          <p className="text-[11px] sm:text-xs text-slate-500 mt-1 break-words">
-            Official business operating costs vs personal household expenditures • Year {selectedYear}
-          </p>
         </div>
 
         <div className="flex items-center bg-slate-100 p-1 rounded-xl w-full md:w-auto shrink-0">
@@ -424,58 +551,36 @@ export const AccountsScreen: React.FC<AccountsScreenProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => setViewMode('annual-ledger')}
+            onClick={() => setViewMode('consolidated')}
             className={`flex-1 md:flex-none px-3 sm:px-4 py-1.5 rounded-lg text-xs font-bold transition-colors ${
-              viewMode === 'annual-ledger'
+              viewMode === 'consolidated'
                 ? 'bg-white text-slate-900 shadow-sm'
                 : 'text-slate-600 hover:text-slate-900'
             }`}
           >
-            Annual Rollup Ledger
+            Consolidated
           </button>
         </div>
       </div>
 
-      <DateRangeExportBar
-        key={`daily-ledger-export-${selectedYear}`}
-        title="Daily Ledger Date-Range Export (Official & Personal)"
-        subtitle="Exports BOTH Official Business Expenses and Personal Expenses with subtotals and combined total in Calibri Excel or Landscape A4 PDF."
-        defaultStartDate={`${selectedYear}-01-01`}
-        defaultEndDate={`${selectedYear}-12-31`}
-        matchingCount={(start, end) => filterAccountsByDateRange(accounts, start, end).length}
-        onExportExcel={async (start, end) => {
-          const rangeAccounts = getDatabaseInitState().initialized
-            ? await fetchAccountsForDateRange(start, end)
-            : accounts;
-          const res = await downloadDailyLedgerRangeExcel(rangeAccounts, start, end, branding);
-          setSuccessMessage(describeFileSaveOutcome(res));
-        }}
-        onExportPdf={async (start, end) => {
-          const rangeAccounts = getDatabaseInitState().initialized
-            ? await fetchAccountsForDateRange(start, end)
-            : accounts;
-          const res = await downloadDailyLedgerRangePdf(rangeAccounts, start, end, branding);
-          setSuccessMessage(describeFileSaveOutcome(res));
-        }}
-      />
-
       {viewMode === 'daily-entry' ? (
-        <form onSubmit={handleSave} className="space-y-4 sm:space-y-6">
+        <form noValidate onSubmit={handleSave} className="space-y-4 sm:space-y-6">
           
-          <div className="bg-gradient-to-r from-slate-900 to-slate-800 text-white rounded-2xl sm:rounded-3xl p-3.5 sm:p-5 shadow-lg flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3 sm:gap-4">
-            <div className="flex items-center gap-2.5 sm:gap-3">
-              <Calendar className="w-5 h-5 text-sky-400 shrink-0" />
-              <div className="flex-1 min-w-0">
-                <label className="block text-[10px] uppercase font-bold text-slate-400">
-                  Select Ledger Date
-                </label>
-                <input
-                  type="date"
-                  value={selectedDate}
-                  onChange={(e) => setSelectedDate(e.target.value)}
-                  className="w-full sm:w-auto bg-slate-800 border border-slate-700 rounded-xl px-3 py-1.5 text-sm font-bold text-white outline-none focus:border-sky-400"
-                />
+          <div className="bg-gradient-to-r from-slate-900 to-slate-800 text-white rounded-2xl sm:rounded-3xl p-3.5 sm:p-5 shadow-lg flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3 sm:gap-4">
+            <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 sm:gap-3 min-w-0">
+              <div className="flex items-center gap-2">
+                <Calendar className="w-5 h-5 text-sky-400 shrink-0" />
+                <span className="text-[11px] uppercase font-bold text-slate-300 tracking-wide">
+                  Ledger Date Navigation
+                </span>
               </div>
+              <DateMonthArrowNavigator
+                selectedDate={selectedDate}
+                maxDate={todayIst}
+                onSelectDate={handleSelectDateWithYearSync}
+                variant="dark"
+                testIdPrefix="accounts-date-nav"
+              />
             </div>
 
             <div className="grid grid-cols-3 gap-2 sm:gap-3 text-xs w-full md:w-auto">
@@ -499,13 +604,6 @@ export const AccountsScreen: React.FC<AccountsScreenProps> = ({
               </div>
             </div>
           </div>
-
-          {successMessage && (
-            <div className="p-3.5 bg-emerald-50 text-emerald-800 text-xs rounded-2xl border border-emerald-200 flex items-center gap-2">
-              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-              <span className="font-semibold">{successMessage}</span>
-            </div>
-          )}
 
           {errorMessage && (
             <div
@@ -538,7 +636,10 @@ export const AccountsScreen: React.FC<AccountsScreenProps> = ({
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-6">
             
-            <div className="bg-white p-3.5 sm:p-5 rounded-2xl sm:rounded-3xl border border-slate-200 shadow-sm space-y-3.5 sm:space-y-4 min-w-0">
+            <div
+              data-testid="official-expenses-section"
+              className="bg-white p-3.5 sm:p-5 rounded-2xl sm:rounded-3xl border border-slate-200 shadow-sm space-y-3.5 sm:space-y-4 min-w-0"
+            >
               <div className="flex items-center justify-between border-b border-slate-100 pb-3">
                 <div className="flex items-center gap-2">
                   <div className="w-7 h-7 rounded-lg bg-sky-100 text-sky-700 flex items-center justify-center font-bold">
@@ -553,212 +654,24 @@ export const AccountsScreen: React.FC<AccountsScreenProps> = ({
                 </span>
               </div>
 
-              <div>
-                <div className="flex items-center justify-between mb-1">
-                  <label className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
-                    <Coffee className="w-3.5 h-3.5 text-slate-400" />
-                    <span>Refreshment (₹)</span>
-                  </label>
-                  <button
-                    type="button"
-                    onClick={() => setIncrementalField('offRefreshment')}
-                    className="text-[10px] font-bold text-sky-600 hover:text-sky-700"
-                  >
-                    + Add
-                  </button>
-                </div>
-                <input
-                  type="number"
-                  step="1"
-                  min="0"
-                  placeholder="0.00"
-                  value={offRefreshment}
-                  onChange={(e) => setOffRefreshment(e.target.value === '' ? '' : Number(e.target.value))}
-                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 outline-none focus:bg-white focus:border-sky-500"
-                />
-              </div>
-
-              <div>
-                <div className="flex items-center justify-between mb-1">
-                  <label className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
-                    <Truck className="w-3.5 h-3.5 text-slate-400" />
-                    <span>Transport / Fuel (₹)</span>
-                  </label>
-                  <button
-                    type="button"
-                    onClick={() => setIncrementalField('offTransport')}
-                    className="text-[10px] font-bold text-sky-600 hover:text-sky-700"
-                  >
-                    + Add
-                  </button>
-                </div>
-                <input
-                  type="number"
-                  step="1"
-                  min="0"
-                  placeholder="0.00"
-                  value={offTransport}
-                  onChange={(e) => setOffTransport(e.target.value === '' ? '' : Number(e.target.value))}
-                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 outline-none focus:bg-white focus:border-sky-500"
-                />
-              </div>
-
-              <div>
-                <div className="flex items-center justify-between mb-1">
-                  <label className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
-                    <Wrench className="w-3.5 h-3.5 text-slate-400" />
-                    <span>Spares / HO (₹)</span>
-                  </label>
-                  <button
-                    type="button"
-                    onClick={() => setIncrementalField('offSparesHO')}
-                    className="text-[10px] font-bold text-sky-600 hover:text-sky-700"
-                  >
-                    + Add
-                  </button>
-                </div>
-                <input
-                  type="number"
-                  step="1"
-                  min="0"
-                  placeholder="0.00"
-                  value={offSparesHO}
-                  onChange={(e) => setOffSparesHO(e.target.value === '' ? '' : Number(e.target.value))}
-                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 outline-none focus:bg-white focus:border-sky-500"
-                />
-              </div>
-
-              <div className="bg-sky-50/60 p-3.5 rounded-2xl border border-sky-100 space-y-3">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold text-sky-900 flex items-center gap-1.5">
-                    <Users className="w-3.5 h-3.5 text-sky-700" />
-                    <span>Staff Attendance (Daily Workers)</span>
-                  </span>
-                  <span className="text-[10px] text-sky-600 font-semibold">
-                    Includes Wages + Tea + Bata
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-700 mb-0.5">
-                      Staff Headcount
-                    </label>
-                    <input
-                      type="number"
-                      step="1"
-                      min="0"
-                      placeholder="e.g. 3"
-                      value={offStaffAttendanceCount}
-                      onChange={(e) => setOffStaffAttendanceCount(e.target.value === '' ? '' : Number(e.target.value))}
-                      className="w-full p-2 bg-white border border-sky-200 rounded-xl text-xs font-bold text-slate-800 outline-none focus:border-sky-500"
-                    />
-                  </div>
-                  <div>
-                    <div className="flex items-center justify-between mb-0.5">
-                      <label className="text-[11px] font-bold text-slate-700">
-                        Total Amount (₹)
-                      </label>
-                      <button
-                        type="button"
-                        onClick={() => setIncrementalField('offStaffAttendanceExpense')}
-                        className="text-[10px] font-bold text-sky-700"
-                      >
-                        + Add
-                      </button>
-                    </div>
-                    <input
-                      type="number"
-                      step="1"
-                      min="0"
-                      placeholder="e.g. 1500"
-                      value={offStaffAttendanceExpense}
-                      onChange={(e) => setOffStaffAttendanceExpense(e.target.value === '' ? '' : Number(e.target.value))}
-                      className="w-full p-2 bg-white border border-sky-200 rounded-xl text-xs font-bold text-slate-800 outline-none focus:border-sky-500"
-                    />
-                  </div>
-                </div>
-              </div>
-
-              <div className="bg-slate-50 p-3 sm:p-3.5 rounded-2xl border border-slate-200 space-y-3">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                  <div>
-                    <span className="text-xs font-bold text-slate-800">
-                      Staff Monthly Salary
-                    </span>
-                    <p className="text-[10px] text-slate-400">
-                      Daily wages are in Attendance; do not double count here.
-                    </p>
-                  </div>
-                  
-                  <div className="flex items-center self-start sm:self-auto bg-white border border-slate-200 rounded-lg p-0.5 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => setOffSalaryMode('combined')}
-                      className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                        offSalaryMode === 'combined' ? 'bg-sky-600 text-white' : 'text-slate-600'
-                      }`}
-                    >
-                      Combined
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setOffSalaryMode('individual')}
-                      className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                        offSalaryMode === 'individual' ? 'bg-sky-600 text-white' : 'text-slate-600'
-                      }`}
-                    >
-                      Individual
-                    </button>
-                  </div>
-                </div>
-
-                {offSalaryMode === 'combined' ? (
-                  <input
-                    type="number"
-                    step="1"
-                    min="0"
-                    placeholder="Combined monthly salary amount (₹)"
-                    value={offStaffSalary}
-                    onChange={(e) => setOffStaffSalary(e.target.value === '' ? '' : Number(e.target.value))}
-                    className="w-full p-2 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-800 outline-none focus:border-sky-500"
-                  />
-                ) : (
-                  <div className="space-y-2">
-                    {individualSalaryEntries.map((item, idx) => (
-                      <div key={idx} className="flex items-center gap-2 min-w-0">
-                        <input
-                          type="text"
-                          placeholder="Staff Name"
-                          value={item.name}
-                          onChange={(e) => handleUpdateSalaryPerson(idx, 'name', e.target.value)}
-                          className="flex-1 min-w-0 p-2 bg-white border border-slate-200 rounded-lg text-xs font-medium"
-                        />
-                        <input
-                          type="number"
-                          placeholder="Amount (₹)"
-                          value={item.amount}
-                          onChange={(e) => handleUpdateSalaryPerson(idx, 'amount', e.target.value)}
-                          className="w-24 sm:w-28 shrink-0 p-2 bg-white border border-slate-200 rounded-lg text-xs font-bold text-slate-800"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => handleRemoveSalaryPerson(idx)}
-                          className="text-xs text-red-600 p-1 font-bold shrink-0"
-                        >
-                          ✕
-                        </button>
-                      </div>
-                    ))}
-                    <button
-                      type="button"
-                      onClick={handleAddSalaryPerson}
-                      className="text-[11px] font-bold text-sky-700 hover:underline"
-                    >
-                      + Add Staff Member
-                    </button>
-                  </div>
+              <div className="space-y-2.5">
+                {renderExpenseRows(
+                  'official',
+                  officialCustomEntries,
+                  'focus:border-sky-500',
+                  handleUpdateOfficialEntry,
+                  handleRemoveOfficialEntry
                 )}
+
+                <button
+                  type="button"
+                  data-testid="add-official-expense"
+                  onClick={handleAddOfficialEntry}
+                  className="w-full py-2 px-3 border border-dashed border-sky-300 bg-sky-50/70 hover:bg-sky-100/80 text-sky-800 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Add Expense</span>
+                </button>
               </div>
 
               <div>
@@ -776,7 +689,10 @@ export const AccountsScreen: React.FC<AccountsScreenProps> = ({
 
             </div>
 
-            <div className="bg-white p-3.5 sm:p-5 rounded-2xl sm:rounded-3xl border border-slate-200 shadow-sm space-y-3.5 sm:space-y-4 min-w-0">
+            <div
+              data-testid="personal-expenses-section"
+              className="bg-white p-3.5 sm:p-5 rounded-2xl sm:rounded-3xl border border-slate-200 shadow-sm space-y-3.5 sm:space-y-4 min-w-0"
+            >
               <div className="flex items-center justify-between border-b border-slate-100 pb-3">
                 <div className="flex items-center gap-2">
                   <div className="w-7 h-7 rounded-lg bg-teal-100 text-teal-700 flex items-center justify-center font-bold">
@@ -791,129 +707,24 @@ export const AccountsScreen: React.FC<AccountsScreenProps> = ({
                 </span>
               </div>
 
-              <div>
-                <div className="flex items-center justify-between mb-1">
-                  <label className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
-                    <Truck className="w-3.5 h-3.5 text-slate-400" />
-                    <span>Personal Transport / Fuel (₹)</span>
-                  </label>
-                  <button
-                    type="button"
-                    onClick={() => setIncrementalField('persTransport')}
-                    className="text-[10px] font-bold text-teal-600 hover:text-teal-700"
-                  >
-                    + Add
-                  </button>
-                </div>
-                <input
-                  type="number"
-                  step="1"
-                  min="0"
-                  placeholder="0.00"
-                  value={persTransport}
-                  onChange={(e) => setPersTransport(e.target.value === '' ? '' : Number(e.target.value))}
-                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 outline-none focus:bg-white focus:border-teal-500"
-                />
-              </div>
+              <div className="space-y-2.5">
+                {renderExpenseRows(
+                  'personal',
+                  personalCustomEntries,
+                  'focus:border-teal-500',
+                  handleUpdatePersonalEntry,
+                  handleRemovePersonalEntry
+                )}
 
-              <div>
-                <div className="flex items-center justify-between mb-1">
-                  <label className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
-                    <Coffee className="w-3.5 h-3.5 text-slate-400" />
-                    <span>Personal Refreshment / Tea (₹)</span>
-                  </label>
-                  <button
-                    type="button"
-                    onClick={() => setIncrementalField('persRefreshment')}
-                    className="text-[10px] font-bold text-teal-600 hover:text-teal-700"
-                  >
-                    + Add
-                  </button>
-                </div>
-                <input
-                  type="number"
-                  step="1"
-                  min="0"
-                  placeholder="0.00"
-                  value={persRefreshment}
-                  onChange={(e) => setPersRefreshment(e.target.value === '' ? '' : Number(e.target.value))}
-                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 outline-none focus:bg-white focus:border-teal-500"
-                />
-              </div>
-
-              <div>
-                <div className="flex items-center justify-between mb-1">
-                  <label className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
-                    <ShoppingBag className="w-3.5 h-3.5 text-slate-400" />
-                    <span>Groceries / Vegetables / Milk (₹)</span>
-                  </label>
-                  <button
-                    type="button"
-                    onClick={() => setIncrementalField('persGroceriesVegMilk')}
-                    className="text-[10px] font-bold text-teal-600 hover:text-teal-700"
-                  >
-                    + Add
-                  </button>
-                </div>
-                <input
-                  type="number"
-                  step="1"
-                  min="0"
-                  placeholder="0.00"
-                  value={persGroceriesVegMilk}
-                  onChange={(e) => setPersGroceriesVegMilk(e.target.value === '' ? '' : Number(e.target.value))}
-                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 outline-none focus:bg-white focus:border-teal-500"
-                />
-              </div>
-
-              <div>
-                <div className="flex items-center justify-between mb-1">
-                  <label className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
-                    <Utensils className="w-3.5 h-3.5 text-slate-400" />
-                    <span>Lunch / Dinner (₹)</span>
-                  </label>
-                  <button
-                    type="button"
-                    onClick={() => setIncrementalField('persLunchDinner')}
-                    className="text-[10px] font-bold text-teal-600 hover:text-teal-700"
-                  >
-                    + Add
-                  </button>
-                </div>
-                <input
-                  type="number"
-                  step="1"
-                  min="0"
-                  placeholder="0.00"
-                  value={persLunchDinner}
-                  onChange={(e) => setPersLunchDinner(e.target.value === '' ? '' : Number(e.target.value))}
-                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 outline-none focus:bg-white focus:border-teal-500"
-                />
-              </div>
-
-              <div>
-                <div className="flex items-center justify-between mb-1">
-                  <label className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
-                    <Receipt className="w-3.5 h-3.5 text-slate-400" />
-                    <span>Other Personal Expenses (₹)</span>
-                  </label>
-                  <button
-                    type="button"
-                    onClick={() => setIncrementalField('persOther')}
-                    className="text-[10px] font-bold text-teal-600 hover:text-teal-700"
-                  >
-                    + Add
-                  </button>
-                </div>
-                <input
-                  type="number"
-                  step="1"
-                  min="0"
-                  placeholder="0.00"
-                  value={persOther}
-                  onChange={(e) => setPersOther(e.target.value === '' ? '' : Number(e.target.value))}
-                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 outline-none focus:bg-white focus:border-teal-500"
-                />
+                <button
+                  type="button"
+                  data-testid="add-personal-expense"
+                  onClick={handleAddPersonalEntry}
+                  className="w-full py-2 px-3 border border-dashed border-teal-300 bg-teal-50/70 hover:bg-teal-100/80 text-teal-800 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Add Expense</span>
+                </button>
               </div>
 
               <div>
@@ -933,88 +744,146 @@ export const AccountsScreen: React.FC<AccountsScreenProps> = ({
 
           </div>
 
-          <div className="flex items-center justify-end gap-3 pt-1">
+          <div className="flex items-center justify-end gap-2.5 pt-1 h-12">
+            <div className="flex-1 flex items-center justify-end min-w-0 h-11">
+              {successMessage && (
+                <span
+                  role="status"
+                  aria-live="polite"
+                  data-testid="accounts-save-confirmation"
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 whitespace-nowrap"
+                >
+                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                  <span>{successMessage}</span>
+                </span>
+              )}
+            </div>
             <button
               type="submit"
-              disabled={saving}
-              className="w-full sm:w-auto px-6 py-2.5 sm:py-3 bg-teal-600 hover:bg-teal-700 active:bg-teal-800 disabled:opacity-50 text-white font-bold rounded-xl text-sm shadow-md shadow-teal-600/20 transition-all flex items-center justify-center gap-2"
+              data-testid="accounts-save-btn"
+              aria-label={isSavedUnchanged ? 'Saved' : 'Save Daily Accounts'}
+              title={isSavedUnchanged ? 'Saved' : 'Save Daily Accounts'}
+              disabled={saving || isSavedUnchanged}
+              className={`p-3 disabled:opacity-70 text-white font-bold rounded-xl shadow-md transition-all inline-flex items-center justify-center shrink-0 ${
+                isSavedUnchanged
+                  ? 'bg-emerald-600 shadow-emerald-600/20 cursor-not-allowed'
+                  : 'bg-teal-600 hover:bg-teal-700 active:bg-teal-800 shadow-teal-600/20'
+              }`}
             >
               {saving ? (
-                <>
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                  <span>Saving Accounts...</span>
-                </>
+                <Loader2 className="w-5 h-5 animate-spin" />
+              ) : isSavedUnchanged ? (
+                <CheckCircle2 className="w-5 h-5" data-testid="accounts-saved-icon" />
               ) : (
-                <>
-                  <Save className="w-4 h-4" />
-                  <span>Save Daily Accounts ({selectedDate})</span>
-                </>
+                <Save className="w-5 h-5" data-testid="accounts-save-icon" />
               )}
             </button>
           </div>
 
+          {(() => {
+            const selectedDateCollections = deduplicatePaymentHistory(paymentHistory).filter(
+              (p) => p.paymentDate === selectedDate
+            );
+            if (selectedDateCollections.length === 0) return null;
+            const totalCollectedPaise = selectedDateCollections.reduce((s, p) => s + (p.amountPaise || 0), 0);
+            const cashCollectedPaise = selectedDateCollections
+              .filter((p) => p.paymentMode === 'Cash')
+              .reduce((s, p) => s + (p.amountPaise || 0), 0);
+            const onlineCollectedPaise = totalCollectedPaise - cashCollectedPaise;
+            return (
+              <div
+                data-testid="accounts-daily-collections-card"
+                className="bg-emerald-50/70 p-3.5 sm:p-4 rounded-2xl border border-emerald-200 space-y-2"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="font-black text-emerald-950">
+                    Collections ({formatIsoDateToDisplayDDMMYYYY(selectedDate)})
+                  </span>
+                  <div className="flex flex-wrap items-center gap-2 tabular-nums">
+                    <span className="px-2 py-0.5 rounded-full bg-white border border-emerald-200 font-bold text-emerald-800">
+                      Cash: {formatIndianRupees(toRupees(cashCollectedPaise))}
+                    </span>
+                    <span className="px-2 py-0.5 rounded-full bg-white border border-sky-200 font-bold text-sky-800">
+                      Online: {formatIndianRupees(toRupees(onlineCollectedPaise))}
+                    </span>
+                    <span className="font-black text-emerald-900">
+                      Total: {formatIndianRupees(toRupees(totalCollectedPaise))}
+                    </span>
+                  </div>
+                </div>
+                <div className="space-y-1">
+                  {selectedDateCollections.map((p) => (
+                    <div
+                      key={p.paymentId}
+                      className="px-2.5 py-1.5 rounded-xl bg-white border border-emerald-100 flex items-center justify-between gap-2 text-xs"
+                    >
+                      <span className="text-slate-700">
+                        <strong className="text-slate-900">{p.paymentMode}</strong>
+                        {p.notes ? ` • ${p.notes}` : ''}
+                      </span>
+                      <strong className="text-emerald-700 tabular-nums">
+                        {formatIndianRupees(toRupees(p.amountPaise))}
+                      </strong>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            );
+          })()}
+
         </form>
       ) : (
-        <div className="space-y-4">
-          
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs">
-              <span className="text-xs font-bold text-slate-500 block mb-1">Annual Official Total</span>
+        <div data-testid="consolidated-ledger-section" className="space-y-4">
+          <div className="flex items-center justify-between gap-2 px-1">
+            <div>
+              <h2 className="text-sm sm:text-base font-black text-slate-900">
+                Consolidated ({selectedYear})
+              </h2>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div
+              data-testid="consolidated-official-card"
+              className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs"
+            >
+              <span className="text-xs font-bold text-slate-500 block mb-1">Official Expenses</span>
               <span className="text-2xl font-black text-sky-700">
-                {formatIndianRupees(annualSummary.officialRupees)}
+                {formatIndianRupees(consolidatedSummary.officialRupees)}
               </span>
             </div>
-            <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs">
-              <span className="text-xs font-bold text-slate-500 block mb-1">Annual Personal Total</span>
+            <div
+              data-testid="consolidated-personal-card"
+              className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs"
+            >
+              <span className="text-xs font-bold text-slate-500 block mb-1">Personal Expenses</span>
               <span className="text-2xl font-black text-teal-700">
-                {formatIndianRupees(annualSummary.personalRupees)}
-              </span>
-            </div>
-            <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs">
-              <span className="text-xs font-bold text-slate-500 block mb-1">Annual Grand Total</span>
-              <span className="text-2xl font-black text-slate-900">
-                {formatIndianRupees(annualSummary.grandTotalRupees)}
+                {formatIndianRupees(consolidatedSummary.personalRupees)}
               </span>
             </div>
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-            <div className="bg-white p-3.5 rounded-2xl border border-slate-200 shadow-xs">
-              <span className="text-[11px] font-bold text-slate-500 block mb-0.5">Attendance Days Logged</span>
-              <span className="text-lg font-black text-slate-900">{annualSummary.attDays}</span>
-            </div>
-            <div className="bg-white p-3.5 rounded-2xl border border-slate-200 shadow-xs">
-              <span className="text-[11px] font-bold text-slate-500 block mb-0.5">Total Staff Attendance Count</span>
-              <span className="text-lg font-black text-sky-700">{annualSummary.attHeadcount}</span>
-            </div>
-            <div className="bg-white p-3.5 rounded-2xl border border-slate-200 shadow-xs">
-              <span className="text-[11px] font-bold text-slate-500 block mb-0.5">Total Attendance Expense</span>
-              <span className="text-lg font-black text-sky-800">{formatIndianRupees(annualSummary.attExpenseRupees)}</span>
-            </div>
-            <div className="bg-white p-3.5 rounded-2xl border border-slate-200 shadow-xs">
-              <span className="text-[11px] font-bold text-slate-500 block mb-0.5">Total Staff Salary</span>
-              <span className="text-lg font-black text-emerald-700">{formatIndianRupees(annualSummary.salaryRupees)}</span>
-            </div>
-          </div>
-
-          {annualSummary.monthlyRows.length > 0 && (
+          {consolidatedSummary.monthlyRows.length > 0 && (
             <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-3.5 sm:p-4 space-y-2.5">
               <h3 className="text-xs font-black uppercase tracking-wider text-slate-600">
-                Monthly Expense Totals ({selectedYear})
+                Monthly Expense Breakdown ({selectedYear})
               </h3>
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-                {annualSummary.monthlyRows.map((m) => (
-                  <div key={m.month} className="p-3 rounded-xl bg-slate-50 border border-slate-100 text-xs space-y-1">
+                {consolidatedSummary.monthlyRows.map((m) => (
+                  <div key={m.month} className="p-3 rounded-xl bg-slate-50 border border-slate-100 text-xs space-y-1.5">
                     <div className="flex items-center justify-between font-bold text-slate-900">
-                      <span>{m.month}</span>
-                      <span className="text-[11px] text-slate-500">{m.daysCount} days • {m.attendanceCount} staff</span>
+                      <span>
+                        {formatIsoMonthShortLabel(m.month)} ({formatIsoMonthToDisplayMMYYYY(m.month)})
+                      </span>
+                      <span className="text-[11px] text-slate-500">{m.daysCount} days</span>
                     </div>
-                    <div className="flex items-center justify-between text-[11px]">
-                      <span className="text-sky-700 font-semibold">Official: {formatIndianRupees(toRupees(m.officialPaise))}</span>
-                      <span className="text-teal-700 font-semibold">Personal: {formatIndianRupees(toRupees(m.personalPaise))}</span>
-                    </div>
-                    <div className="text-right font-black text-slate-900 border-t border-slate-200 pt-1">
-                      Total: {formatIndianRupees(toRupees(m.grandTotalPaise))}
+                    <div className="flex items-center justify-between text-[11px] pt-0.5">
+                      <span className="text-sky-700 font-semibold">
+                        Official Expenses: {formatIndianRupees(toRupees(m.officialPaise))}
+                      </span>
+                      <span className="text-teal-700 font-semibold">
+                        Personal Expenses: {formatIndianRupees(toRupees(m.personalPaise))}
+                      </span>
                     </div>
                   </div>
                 ))}
@@ -1025,7 +894,7 @@ export const AccountsScreen: React.FC<AccountsScreenProps> = ({
           <div className="bg-white rounded-2xl sm:rounded-3xl border border-slate-200 shadow-sm overflow-hidden">
             {accounts.length === 0 ? (
               <div className="py-12 sm:py-16 px-4 text-center text-slate-400 text-xs sm:text-sm">
-                No daily accounts recorded for {selectedYear} yet.
+                No consolidated daily accounts recorded for {selectedYear} yet.
               </div>
             ) : (
               <>
@@ -1033,12 +902,13 @@ export const AccountsScreen: React.FC<AccountsScreenProps> = ({
                   {accounts.map((a) => {
                     const offRupees = toRupees(a.official.totalOfficialPaise);
                     const persRupees = toRupees(a.personal.totalPersonalPaise);
-                    const dayGrand = toRupees(a.dailyGrandTotalPaise);
 
                     return (
                       <div key={a.entryDate} className="p-3.5 space-y-2">
                         <div className="flex items-center justify-between gap-2">
-                          <span className="font-bold text-slate-900 text-sm">{a.entryDate}</span>
+                          <span className="font-bold text-slate-900 text-sm tabular-nums">
+                            {formatIsoDateToDisplayDDMMYYYY(a.entryDate)}
+                          </span>
                           <div className="flex items-center gap-1.5">
                             <button
                               type="button"
@@ -1051,7 +921,7 @@ export const AccountsScreen: React.FC<AccountsScreenProps> = ({
                             <button
                               type="button"
                               onClick={() => {
-                                setSelectedDate(a.entryDate);
+                                handleSelectDateWithYearSync(a.entryDate);
                                 setViewMode('daily-entry');
                               }}
                               className="px-3 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-lg text-xs"
@@ -1060,18 +930,14 @@ export const AccountsScreen: React.FC<AccountsScreenProps> = ({
                             </button>
                           </div>
                         </div>
-                        <div className="grid grid-cols-3 gap-2 text-xs bg-slate-50 p-2 rounded-xl border border-slate-100">
+                        <div className="grid grid-cols-2 gap-2 text-xs bg-slate-50 p-2 rounded-xl border border-slate-100">
                           <div>
-                            <span className="text-[10px] text-slate-400 block">Official</span>
+                            <span className="text-[10px] text-slate-400 block">Official Expenses</span>
                             <span className="font-bold text-sky-700">{formatIndianRupees(offRupees)}</span>
                           </div>
                           <div>
-                            <span className="text-[10px] text-slate-400 block">Personal</span>
+                            <span className="text-[10px] text-slate-400 block">Personal Expenses</span>
                             <span className="font-bold text-teal-700">{formatIndianRupees(persRupees)}</span>
-                          </div>
-                          <div>
-                            <span className="text-[10px] text-slate-400 block">Day Total</span>
-                            <span className="font-black text-slate-900">{formatIndianRupees(dayGrand)}</span>
                           </div>
                         </div>
                       </div>
@@ -1084,9 +950,8 @@ export const AccountsScreen: React.FC<AccountsScreenProps> = ({
                   <thead>
                     <tr className="bg-slate-50/80 border-b border-slate-200 text-slate-500 font-bold uppercase tracking-wider text-[11px]">
                       <th className="py-3 px-4">Date</th>
-                      <th className="py-3 px-4 text-right">Official (₹)</th>
-                      <th className="py-3 px-4 text-right">Personal (₹)</th>
-                      <th className="py-3 px-4 text-right">Day Total (₹)</th>
+                      <th className="py-3 px-4 text-right">Official Expenses (₹)</th>
+                      <th className="py-3 px-4 text-right">Personal Expenses (₹)</th>
                       <th className="py-3 px-4 text-center">Action</th>
                     </tr>
                   </thead>
@@ -1094,21 +959,17 @@ export const AccountsScreen: React.FC<AccountsScreenProps> = ({
                     {accounts.map((a) => {
                       const offRupees = toRupees(a.official.totalOfficialPaise);
                       const persRupees = toRupees(a.personal.totalPersonalPaise);
-                      const dayGrand = toRupees(a.dailyGrandTotalPaise);
 
                       return (
                         <tr key={a.entryDate} className="hover:bg-slate-50/70 transition-colors">
-                          <td className="py-3 px-4 font-bold text-slate-800">
-                            {a.entryDate}
+                          <td className="py-3 px-4 font-bold text-slate-800 tabular-nums">
+                            {formatIsoDateToDisplayDDMMYYYY(a.entryDate)}
                           </td>
                           <td className="py-3 px-4 text-right font-bold text-sky-700">
                             {formatIndianRupees(offRupees)}
                           </td>
                           <td className="py-3 px-4 text-right font-bold text-teal-700">
                             {formatIndianRupees(persRupees)}
-                          </td>
-                          <td className="py-3 px-4 text-right font-black text-slate-900">
-                            {formatIndianRupees(dayGrand)}
                           </td>
                           <td className="py-3 px-4 text-center space-x-1.5 whitespace-nowrap">
                             <button
@@ -1121,7 +982,7 @@ export const AccountsScreen: React.FC<AccountsScreenProps> = ({
                             </button>
                             <button
                               onClick={() => {
-                                setSelectedDate(a.entryDate);
+                                handleSelectDateWithYearSync(a.entryDate);
                                 setViewMode('daily-entry');
                               }}
                               className="px-3 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-lg text-xs"
@@ -1142,45 +1003,6 @@ export const AccountsScreen: React.FC<AccountsScreenProps> = ({
         </div>
       )}
 
-      {incrementalField && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl w-full max-w-xs p-5 shadow-2xl border border-slate-200">
-            <h3 className="font-bold text-slate-900 text-sm mb-1">
-              + Add Incremental Expense
-            </h3>
-            <p className="text-xs text-slate-500 mb-3">
-              Appends an additional amount to the existing category total.
-            </p>
-            <input
-              type="number"
-              step="1"
-              min="1"
-              placeholder="Amount to add (₹)"
-              value={incrementalAmount}
-              onChange={(e) => setIncrementalAmount(e.target.value === '' ? '' : Number(e.target.value))}
-              autoFocus
-              className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm font-bold text-slate-800 outline-none focus:border-teal-500 mb-4"
-            />
-            <div className="flex items-center justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setIncrementalField(null)}
-                className="px-3 py-1.5 text-xs font-bold text-slate-600 hover:bg-slate-100 rounded-lg"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={applyIncrementalAdd}
-                className="px-4 py-1.5 bg-teal-600 hover:bg-teal-700 text-white font-bold rounded-lg text-xs shadow-sm"
-              >
-                Add Amount
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
       {auditModalDate && (
         <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3">
           <div className="bg-white rounded-2xl w-full max-w-lg max-h-[85dvh] flex flex-col shadow-2xl border border-slate-200 overflow-hidden">
@@ -1188,7 +1010,7 @@ export const AccountsScreen: React.FC<AccountsScreenProps> = ({
               <div className="flex items-center gap-2">
                 <History className="w-4 h-4 text-sky-600" />
                 <h3 className="text-sm font-bold text-slate-900">
-                  Accounts Revision Audit Log — {auditModalDate}
+                  Accounts Revision Audit Log — {formatIsoDateToDisplayDDMMYYYY(auditModalDate)}
                 </h3>
               </div>
               <button

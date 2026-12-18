@@ -10,7 +10,10 @@ import {
 } from '../../src/services/pdfService';
 import { DEFAULT_BUSINESS_BRANDING } from '../../src/services/brandingService';
 import { DashboardScreen } from '../../src/components/dashboard/DashboardScreen';
-import { computePresetDateRange } from '../../src/components/dashboard/FinancialReportPdfModal';
+import {
+  FinancialReportPdfModal,
+  computePresetDateRange
+} from '../../src/components/dashboard/FinancialReportPdfModal';
 import * as fileDownloaderModule from '../../src/utils/fileDownloader';
 import { Capacitor } from '@capacitor/core';
 
@@ -195,7 +198,7 @@ describe('VWS Dashboard Financial Summary PDF Report', () => {
     expect(doc.internal.pageSize.getWidth()).toBeGreaterThan(doc.internal.pageSize.getHeight());
   });
 
-  it('triggers web PDF download with custom date range from Dashboard Download PDF button', async () => {
+  it('removes all Download buttons and modals from DashboardScreen and generates web PDF cleanly from FinancialReportPdfModal', async () => {
     const saveSpy = vi
       .spyOn(fileDownloaderModule, 'saveFileToDevice')
       .mockResolvedValue({ success: true });
@@ -204,21 +207,33 @@ describe('VWS Dashboard Financial Summary PDF Report', () => {
     const siteMay = makeSite({ id: 's_may', originalRecordId: 's_may', workDate: '2026-05-10', finalValuePaise: 200000 });
     const accJun = makeAccount({ entryDate: '2026-06-15' });
 
-    render(
+    const { unmount } = render(
       <DashboardScreen
         selectedYear={2026}
         sites={[siteJun, siteMay]}
         allSites={[siteJun, siteMay]}
         accounts={[accJun]}
-        branding={DEFAULT_BUSINESS_BRANDING}
         onOpenNewSiteModal={vi.fn()}
         onOpenAccountsEntry={vi.fn()}
-        onDownloadExcel={vi.fn()}
         onNavigateToTab={vi.fn()}
       />
     );
 
-    fireEvent.click(screen.getByRole('button', { name: /Download Financial Summary PDF/i }));
+    expect(screen.queryByRole('button', { name: /Download/i })).toBeNull();
+    expect(screen.queryByRole('dialog', { name: /Download Financial Summary PDF/i })).toBeNull();
+    unmount();
+
+    render(
+      <FinancialReportPdfModal
+        isOpen={true}
+        onClose={vi.fn()}
+        selectedYear={2026}
+        sites={[siteJun, siteMay]}
+        accounts={[accJun]}
+        branding={DEFAULT_BUSINESS_BRANDING}
+      />
+    );
+
     expect(screen.getByRole('dialog', { name: /Download Financial Summary PDF/i })).toBeInTheDocument();
 
     const startInput = screen.getByLabelText('Financial Report Start Date');
@@ -240,7 +255,7 @@ describe('VWS Dashboard Financial Summary PDF Report', () => {
     });
   });
 
-  it('saves and shares Financial Report PDF cleanly on Android platform', async () => {
+  it('saves and shares Financial Report PDF cleanly on Android platform via FinancialReportPdfModal', async () => {
     vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(true);
     const saveSpy = vi.spyOn(fileDownloaderModule, 'saveFileToDevice').mockResolvedValue({
       success: true,
@@ -249,20 +264,16 @@ describe('VWS Dashboard Financial Summary PDF Report', () => {
     });
 
     render(
-      <DashboardScreen
+      <FinancialReportPdfModal
+        isOpen={true}
+        onClose={vi.fn()}
         selectedYear={2026}
         sites={[makeSite()]}
-        allSites={[makeSite()]}
         accounts={[makeAccount()]}
         branding={DEFAULT_BUSINESS_BRANDING}
-        onOpenNewSiteModal={vi.fn()}
-        onOpenAccountsEntry={vi.fn()}
-        onDownloadExcel={vi.fn()}
-        onNavigateToTab={vi.fn()}
       />
     );
 
-    fireEvent.click(screen.getByRole('button', { name: /Download Financial Summary PDF/i }));
     fireEvent.click(screen.getByRole('button', { name: /Save & Share PDF/i }));
 
     await waitFor(() => {

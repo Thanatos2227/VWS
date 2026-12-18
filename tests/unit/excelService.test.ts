@@ -127,7 +127,7 @@ describe('ExcelJS Master Workbook Generator (DOC-007)', () => {
 
     const sitesSheet = workbook.getWorksheet('2026 - Site Details')!;
     const summaryRow = sitesSheet.getRow(5);
-    const finalTotalCell = summaryRow.getCell(13);
+    const finalTotalCell = summaryRow.getCell(12);
 
     const cellValue = finalTotalCell.value as { formula: string; result: number };
     expect(cellValue).toBeDefined();
@@ -156,11 +156,11 @@ describe('ExcelJS Master Workbook Generator (DOC-007)', () => {
     expect(dataRow.getCell(9).value).toBe('');
 
     const offTotalCell = dataRow.getCell(8).value as { formula: string; result: number };
-    expect(offTotalCell.formula).toBe('SUM(B3:D3) + F3 + G3');
+    expect(offTotalCell.formula).toBe('SUM(B3:D3) + F3 + G3 + R3');
     expect(offTotalCell.result).toBe(2500);
 
     const persTotalCell = dataRow.getCell(15).value as { formula: string; result: number };
-    expect(persTotalCell.formula).toBe('SUM(J3:N3)');
+    expect(persTotalCell.formula).toBe('SUM(J3:N3) + S3');
     expect(persTotalCell.result).toBe(1000);
 
     const grandTotalCell = dataRow.getCell(16).value as { formula: string; result: number };

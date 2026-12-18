@@ -7,11 +7,11 @@ export const OFFLINE_DEFAULT_BRANDING: BusinessBrandingConfig = {
   id: 'business_branding',
   businessName: 'VETRI WATER SOLUTIONS',
   brandTagline: 'VETRI WATER SOLUTIONS',
-  franchiseLabel: 'FRANCHISEE – TIRUPPUR',
+  franchiseLabel: '',
   serviceAreas: 'Tiruppur | Coimbatore | Erode | Salem | Karur | Pollachi',
   phoneNumber: '+91 96779 44112',
   servicesList: ['Overhead Tank Cleaning', 'Underground Sump Cleaning'],
-  thankYouMessage: 'Thank you for your business.',
+  thankYouMessage: 'Thank you for choosing Vetri Water Solutions.',
   authorizedSignatoryLabel: 'Authorized Signatory',
   logoDataUrl: null,
   signatureDataUrl: null

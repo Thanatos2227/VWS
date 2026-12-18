@@ -82,7 +82,8 @@ describe('Standalone SQLite Foundation, Constraints, Transactions & Repositories
     );
 
     const migRows = await driver.query<{ version: number }>('SELECT version FROM schema_migrations ORDER BY version ASC;');
-    expect(migRows.map((m) => m.version)).toEqual([1, CURRENT_SQLITE_SCHEMA_VERSION]);
+    expect(migRows.map((m) => m.version)).toEqual(SQLITE_MIGRATIONS.map((m) => m.version));
+    expect(migRows.at(-1)?.version).toBe(CURRENT_SQLITE_SCHEMA_VERSION);
 
     // Failed v3 migration must roll back completely without leaving partial table or version bump
     await expect(
@@ -190,7 +191,7 @@ describe('Standalone SQLite Foundation, Constraints, Transactions & Repositories
         location: 'Tiruppur',
         contactNumber: '9842211111',
         billNumber: 'INV-001',
-        paymentMode: 'Online',
+        paymentMode: 'GPay',
         billValueRupees: 5000,
         discountRupees: 500,
         tanks: [
@@ -414,7 +415,7 @@ describe('Standalone SQLite Foundation, Constraints, Transactions & Repositories
       location: manualCustomer.primaryLocation,
       contactNumber: manualCustomer.contactNumber,
       billNumber: 'VWS-B100',
-      paymentMode: 'Online',
+      paymentMode: 'Transfer',
       billValuePaise: 400000,
       discountPaise: 25000,
       tanks: [{ tankType: 'OHT', length: 6, breadth: 5, height: 4 }]

@@ -225,8 +225,7 @@ describe('Task 26 — Annual Excel Export, SHA-256, JSON Backup & Atomic Restore
     expect(sites2026.getRow(4).getCell(3).value).toBe('Sri & Sons <Co.>');
     const siteTotalRow = sites2026.getRow(5);
     expect((siteTotalRow.getCell(11).value as { result: number }).result).toBe(8000.05);
-    expect((siteTotalRow.getCell(12).value as { result: number }).result).toBe(250.05);
-    expect((siteTotalRow.getCell(13).value as { result: number }).result).toBe(7750);
+    expect((siteTotalRow.getCell(12).value as { result: number }).result).toBe(7750);
 
     const acc2026 = reloaded.getWorksheet('2026 - Accounts')!;
     expect(acc2026.getRow(3).getCell(1).value).toBe('2026-04-10');
@@ -276,7 +275,7 @@ describe('Task 26 — Annual Excel Export, SHA-256, JSON Backup & Atomic Restore
     });
     const sheet = wb.getWorksheet('2026 - Site Details')!;
     const sumRow = sheet.getRow(253);
-    expect((sumRow.getCell(13).value as { result: number }).result).toBe(250 * 2000);
+    expect((sumRow.getCell(12).value as { result: number }).result).toBe(250 * 2000);
 
     vi.mocked(Capacitor.isNativePlatform).mockReturnValue(true);
     vi.mocked(Filesystem.stat)
@@ -356,7 +355,7 @@ describe('Task 26 — Annual Excel Export, SHA-256, JSON Backup & Atomic Restore
       location: c1.primaryLocation,
       contactNumber: c1.contactNumber,
       billNumber: 'T26-01',
-      paymentMode: 'Online',
+      paymentMode: 'GPay',
       tanks: [{ tankType: 'OHT', length: 10, breadth: 8, height: 6 }],
       billValuePaise: 400000,
       discountPaise: 0

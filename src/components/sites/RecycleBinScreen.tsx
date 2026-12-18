@@ -1,6 +1,7 @@
 
 import React, { useState } from 'react';
 import { SiteRecord } from '../../types/database';
+import { formatCustomerDisplayName } from '../../utils/customerPrefix';
 import { toRupees, formatIndianRupees } from '../../utils/money';
 import { 
   Trash2, 
@@ -32,7 +33,8 @@ export const RecycleBinScreen: React.FC<RecycleBinScreenProps> = ({
   const [restoringId, setRestoringId] = useState<string | null>(null);
 
   const handleRestore = async (site: SiteRecord) => {
-    if (confirm(`Restore customer entry for "${site.customerName}" (Bill #${site.billNumber}) back to the active ledger?`)) {
+    const billSuffix = site.billNumber?.trim() ? ` (Bill #${site.billNumber})` : '';
+    if (confirm(`Restore customer entry for "${site.customerName}"${billSuffix} back to the active ledger?`)) {
       setRestoringId(site.id);
       try {
         await onRestoreSite(site.id);
@@ -52,12 +54,9 @@ export const RecycleBinScreen: React.FC<RecycleBinScreenProps> = ({
               <Trash2 className="w-4 h-4" />
             </div>
             <h1 className="text-base sm:text-xl font-black text-slate-900 leading-snug break-words min-w-0">
-              30-Day Recycle Bin
+              Recycle Bin
             </h1>
           </div>
-          <p className="text-[11px] sm:text-xs text-slate-500 mt-1 break-words">
-            Soft-deleted customer site records are held securely here for 30 days before permanent purging.
-          </p>
         </div>
 
         <div className="px-3 py-1.5 bg-amber-50 border border-amber-200 rounded-xl text-xs font-bold text-amber-800 flex items-center gap-1.5 shrink-0">
@@ -70,7 +69,7 @@ export const RecycleBinScreen: React.FC<RecycleBinScreenProps> = ({
         {deletedSites.length === 0 ? (
           <div className="py-16 text-center text-slate-400 text-xs sm:text-sm">
             <CheckCircle2 className="w-8 h-8 text-slate-300 mx-auto mb-2" />
-            <span>The Recycle Bin is currently empty. No soft-deleted records.</span>
+            <span>Recycle Bin is empty.</span>
           </div>
         ) : (
           <div className="divide-y divide-slate-100">
@@ -99,11 +98,13 @@ export const RecycleBinScreen: React.FC<RecycleBinScreenProps> = ({
                   <div className="space-y-1 min-w-0">
                     <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
                       <span className="font-bold text-slate-900 text-sm sm:text-base break-words">
-                        {site.customerName}
+                        {formatCustomerDisplayName(site.customerName, site.customerPrefix)}
                       </span>
-                      <span className="font-mono text-xs text-slate-500 font-semibold">
-                        (Bill #{site.billNumber})
-                      </span>
+                      {site.billNumber?.trim() && (
+                        <span className="font-mono text-xs text-slate-500 font-semibold">
+                          (Bill #{site.billNumber})
+                        </span>
+                      )}
                       <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-600">
                         v{site.version}
                       </span>

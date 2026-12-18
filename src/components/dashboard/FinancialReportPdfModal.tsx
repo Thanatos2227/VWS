@@ -234,11 +234,8 @@ export const FinancialReportPdfModal: React.FC<FinancialReportPdfModalProps> = (
             </div>
             <div className="min-w-0">
               <h2 className="text-sm sm:text-base font-black text-slate-900 truncate">
-                Download Financial PDF Report
+                Financial Summary PDF
               </h2>
-              <p className="text-[11px] text-slate-500 truncate">
-                A4 Landscape • Calibri • Income, Expenses &amp; Closing Balance
-              </p>
             </div>
           </div>
 

@@ -123,23 +123,24 @@ export const ReportsScreen: React.FC<ReportsScreenProps> = ({
     let discountPaise = 0;
     let finalPaise = 0;
     let tankCount = 0;
+    let gpayPaise = 0;
     let cashPaise = 0;
-    let onlinePaise = 0;
+    let transferPaise = 0;
+    let legacyOnlinePaise = 0;
     for (const s of matchingSites) {
       grossPaise += s.billValuePaise;
       discountPaise += s.discountPaise;
       finalPaise += s.finalValuePaise;
       tankCount += s.totalTanks || 0;
-      if (s.paymentMode === 'Cash') cashPaise += s.finalValuePaise;
-      else onlinePaise += s.finalValuePaise;
+      if (s.paymentMode === 'GPay') gpayPaise += s.finalValuePaise;
+      else if (s.paymentMode === 'Cash') cashPaise += s.finalValuePaise;
+      else if (s.paymentMode === 'Transfer') transferPaise += s.finalValuePaise;
+      else legacyOnlinePaise += s.finalValuePaise;
     }
 
     let officialPaise = 0;
     let personalPaise = 0;
     let grandAccountsPaise = 0;
-    let attendanceDays = 0;
-    let totalHeadcount = 0;
-    let attendanceExpensePaise = 0;
     let totalSalaryPaise = 0;
     const salaryLog: Array<{
       date: string;
@@ -152,11 +153,6 @@ export const ReportsScreen: React.FC<ReportsScreenProps> = ({
       officialPaise += a.official.totalOfficialPaise;
       personalPaise += a.personal.totalPersonalPaise;
       grandAccountsPaise += a.dailyGrandTotalPaise;
-      if (a.official.staffAttendanceCount > 0 || a.official.staffAttendanceExpensePaise > 0) {
-        attendanceDays += 1;
-        totalHeadcount += a.official.staffAttendanceCount || 0;
-        attendanceExpensePaise += a.official.staffAttendanceExpensePaise || 0;
-      }
       totalSalaryPaise += a.official.staffSalaryPaise || 0;
 
       if (a.official.salaryEntries && a.official.salaryEntries.length > 0) {
@@ -178,7 +174,9 @@ export const ReportsScreen: React.FC<ReportsScreenProps> = ({
       }
     }
 
-    const siteMathReconciles = grossPaise - discountPaise === finalPaise && cashPaise + onlinePaise === finalPaise;
+    const siteMathReconciles =
+      grossPaise - discountPaise === finalPaise &&
+      gpayPaise + cashPaise + transferPaise + legacyOnlinePaise === finalPaise;
     const accountsMathReconciles = officialPaise + personalPaise === grandAccountsPaise;
 
     return {
@@ -186,15 +184,14 @@ export const ReportsScreen: React.FC<ReportsScreenProps> = ({
       discountPaise,
       finalPaise,
       tankCount,
+      gpayPaise,
       cashPaise,
-      onlinePaise,
+      transferPaise,
+      legacyOnlinePaise,
       officialPaise,
       personalPaise,
       grandAccountsPaise,
       netBalancePaise: finalPaise - grandAccountsPaise,
-      attendanceDays,
-      totalHeadcount,
-      attendanceExpensePaise,
       totalSalaryPaise,
       salaryLog,
       siteMathReconciles,
@@ -223,12 +220,9 @@ export const ReportsScreen: React.FC<ReportsScreenProps> = ({
               <BarChart3 className="w-4 h-4" />
             </div>
             <h1 className="text-base sm:text-xl font-black text-slate-900">
-              SQLite Reports &amp; Reconciliation Center
+              Reports
             </h1>
           </div>
-          <p className="text-[11px] sm:text-xs text-slate-500 mt-1">
-            Daily, monthly, annual, staff attendance/salary, and customer history reports verified in integer paise.
-          </p>
         </div>
 
         <button
@@ -401,22 +395,28 @@ export const ReportsScreen: React.FC<ReportsScreenProps> = ({
               <span className="text-[10px] text-slate-500 block">Gross Billing</span>
               <strong>{formatIndianRupees(toRupees(reportMetrics.grossPaise))}</strong>
             </div>
-            <div className="p-2.5 bg-slate-50 rounded-xl">
-              <span className="text-[10px] text-slate-500 block">Discounts</span>
-              <strong>{formatIndianRupees(toRupees(reportMetrics.discountPaise))}</strong>
-            </div>
             <div className="p-2.5 bg-emerald-50 rounded-xl text-emerald-900">
               <span className="text-[10px] text-emerald-700 block">Final Revenue</span>
               <strong>{formatIndianRupees(toRupees(reportMetrics.finalPaise))}</strong>
+            </div>
+            <div className="p-2.5 bg-slate-50 rounded-xl">
+              <span className="text-[10px] text-slate-500 block">GPay Mode</span>
+              <strong>{formatIndianRupees(toRupees(reportMetrics.gpayPaise))}</strong>
             </div>
             <div className="p-2.5 bg-slate-50 rounded-xl">
               <span className="text-[10px] text-slate-500 block">Cash Mode</span>
               <strong>{formatIndianRupees(toRupees(reportMetrics.cashPaise))}</strong>
             </div>
             <div className="p-2.5 bg-slate-50 rounded-xl">
-              <span className="text-[10px] text-slate-500 block">Online Mode</span>
-              <strong>{formatIndianRupees(toRupees(reportMetrics.onlinePaise))}</strong>
+              <span className="text-[10px] text-slate-500 block">Transfer Mode</span>
+              <strong>{formatIndianRupees(toRupees(reportMetrics.transferPaise))}</strong>
             </div>
+            {reportMetrics.legacyOnlinePaise > 0 && (
+              <div className="p-2.5 bg-slate-50 rounded-xl">
+                <span className="text-[10px] text-slate-500 block">Legacy Online</span>
+                <strong>{formatIndianRupees(toRupees(reportMetrics.legacyOnlinePaise))}</strong>
+              </div>
+            )}
           </div>
         </div>
 
@@ -468,18 +468,14 @@ export const ReportsScreen: React.FC<ReportsScreenProps> = ({
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-2 text-xs">
-            <div className="p-2.5 bg-sky-50 rounded-xl text-sky-900">
-              <span className="text-[10px] text-sky-700 block">Official Expenses</span>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 text-xs">
+            <div className="p-2.5 bg-slate-50 rounded-xl">
+              <span className="text-[10px] text-slate-500 block">Official Expenses</span>
               <strong>{formatIndianRupees(toRupees(reportMetrics.officialPaise))}</strong>
             </div>
             <div className="p-2.5 bg-teal-50 rounded-xl text-teal-900">
               <span className="text-[10px] text-teal-700 block">Personal Expenses</span>
               <strong>{formatIndianRupees(toRupees(reportMetrics.personalPaise))}</strong>
-            </div>
-            <div className="p-2.5 bg-slate-50 rounded-xl">
-              <span className="text-[10px] text-slate-500 block">Attendance ({reportMetrics.totalHeadcount} staff / {reportMetrics.attendanceDays}d)</span>
-              <strong>{formatIndianRupees(toRupees(reportMetrics.attendanceExpensePaise))}</strong>
             </div>
             <div className="p-2.5 bg-slate-50 rounded-xl">
               <span className="text-[10px] text-slate-500 block">Staff Salary</span>

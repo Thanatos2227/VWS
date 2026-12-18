@@ -146,7 +146,7 @@ describe('Task 25 — Offline Billing, Invoice Locks, Financial Integrity, Multi
       location: cust.primaryLocation,
       contactNumber: cust.contactNumber,
       billNumber: 'inv 101-a',
-      paymentMode: 'Online',
+      paymentMode: 'GPay',
       tanks: [{ tankType: 'OHT', length: 10, breadth: 8, height: 6 }],
       billValuePaise: 500000,
       discountPaise: 0
@@ -200,7 +200,7 @@ describe('Task 25 — Offline Billing, Invoice Locks, Financial Integrity, Multi
       location: customer.primaryLocation,
       contactNumber: customer.contactNumber,
       billNumber: 'SNAP-500',
-      paymentMode: 'Online',
+      paymentMode: 'Transfer',
       tanks: [{ tankType: 'OHT', length: 10, breadth: 10, height: 6 }],
       billValuePaise: 600000,
       discountPaise: 25000
@@ -244,10 +244,12 @@ describe('Task 25 — Offline Billing, Invoice Locks, Financial Integrity, Multi
     const stored = await invRepo.listInvoices();
     expect(stored).toHaveLength(1);
     expect(stored[0].invoiceId).toBe(inv.invoiceId);
-    expect(stored[0].customerName).toBe('Original Customer Name');
-    expect(stored[0].customerLocation).toBe('Old Erode Street');
-    expect(stored[0].customerContact).toBe('9842098420');
-    expect(stored[0].totalPaise).toBe(575000);
+    // Synchronized billing & site details from createSiteCorrection while preserving original invoice branding snapshot
+    expect(stored[0].customerName).toBe('Corrected Site Customer');
+    expect(stored[0].customerLocation).toBe('Corrected Site Address');
+    expect(stored[0].customerContact).toBe('9111122222');
+    expect(stored[0].totalPaise).toBe(900000);
+    expect(stored[0].duePaise).toBe(900000 - 575000);
     expect(stored[0].brandingSnapshot.businessName).toBe('Vetri Legacy Brand');
     expect(stored[0].brandingSnapshot.phoneNumber).toBe('9000011111');
 
@@ -351,7 +353,7 @@ describe('Task 25 — Offline Billing, Invoice Locks, Financial Integrity, Multi
     expect(previewItems.reduce((s, x) => s + x.amountPaise, 0)).toBe(999999999);
   });
 
-  it('4. Generates multi-page A4 Invoice PDF with Calibri font, long-text wrapping, and graceful missing/corrupt branding', async () => {
+  it('4. Generates continuous 80mm thermal receipt Invoice PDF with Calibri font, long-text wrapping, dynamic height, and graceful missing/corrupt branding', async () => {
     const longSite: SiteRecord = {
       id: 'site_multi_pdf',
       originalRecordId: 'site_multi_pdf',
@@ -400,10 +402,12 @@ describe('Task 25 — Offline Billing, Invoice Locks, Financial Integrity, Multi
 
     const doc = await generateInvoicePdfDocument(sparseBrandingInv);
     expect(doc.getFontList()).toHaveProperty('Calibri');
-    expect(doc.getNumberOfPages()).toBeGreaterThanOrEqual(2);
+    expect(doc.getNumberOfPages()).toBe(1);
+    expect(Math.round(doc.internal.pageSize.getWidth())).toBe(80);
+    expect(doc.internal.pageSize.getHeight()).toBeGreaterThan(200);
 
     const blob = await generateInvoicePdfBlob(sparseBrandingInv);
-    expect(blob.size).toBeGreaterThan(5000);
+    expect(blob.size).toBeGreaterThan(2000);
   });
 
   it('5. Prevents overwriting existing native Android PDFs, supports Android Share, and reports share/save failures truthfully', async () => {
@@ -479,7 +483,7 @@ describe('Task 25 — Offline Billing, Invoice Locks, Financial Integrity, Multi
       location: 'Tirupur',
       contactNumber: '9842111222',
       billNumber: 'REP-88',
-      paymentMode: 'Online',
+      paymentMode: 'GPay',
       tanks: [{ tankType: 'UG', length: 10, breadth: 8, height: 6 }],
       billValuePaise: 450000,
       discountPaise: 0
@@ -498,21 +502,21 @@ describe('Task 25 — Offline Billing, Invoice Locks, Financial Integrity, Multi
       />
     );
 
-    // Search by contact number works on generated invoice
-    const searchInput = screen.getByPlaceholderText(/Search by Customer ID/i);
+    // Search by contact number works on generated invoice (without Customer ID text)
+    const searchInput = screen.getByPlaceholderText(/Search receipt no\./i);
     fireEvent.change(searchInput, { target: { value: '9842111222' } });
     expect(screen.getAllByText(/Reprint Verification Customer/).length).toBeGreaterThanOrEqual(1);
 
-    // Click PDF button on history row -> truthful success status appears without creating new invoice
-    const pdfButtons = screen.getAllByRole('button', { name: /^PDF$/i });
+    // Click Download PDF button on history row -> truthful success status appears without creating new invoice
+    const pdfButtons = screen.getAllByRole('button', { name: /^Download PDF$/i });
     fireEvent.click(pdfButtons[0]);
     await waitFor(() => {
       expect(screen.getByText(/Downloaded "VWS_Invoice_REP-88\.pdf"/i)).toBeInTheDocument();
     });
 
-    // Open Preview modal and verify Share PDF + error clearing on prop switch
-    fireEvent.click(screen.getAllByRole('button', { name: /Preview/i })[0]);
-    expect(screen.getByText(/Generated Invoice — #REP-88/i)).toBeInTheDocument();
+    // Open View Bill modal and verify Share PDF + error clearing on prop switch
+    fireEvent.click(screen.getAllByRole('button', { name: /^View Bill$/i })[0]);
+    expect(screen.getByText(/Service Bill — #REP-88/i)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /Share PDF/i }));
     await waitFor(() => {
       expect(screen.getByText(/Downloaded "VWS_Invoice_REP-88\.pdf"/i)).toBeInTheDocument();
@@ -536,7 +540,7 @@ describe('Task 25 — Offline Billing, Invoice Locks, Financial Integrity, Multi
         isDraftPreview={false}
       />
     );
-    expect(screen.getByText(/Generated Invoice — #REP-89/i)).toBeInTheDocument();
+    expect(screen.getByText(/Service Bill — #REP-89/i)).toBeInTheDocument();
 
     const invRepo = new SqliteInvoiceRepository(driver);
     expect(await invRepo.listInvoices()).toHaveLength(1);

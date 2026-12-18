@@ -56,11 +56,18 @@ export async function resetSqliteConnectionForTesting(): Promise<void> {
  */
 export async function applyMigrations(
   driver: SqliteDriver,
-  migrations: readonly { version: number; name: string; statements: readonly string[] }[] = SQLITE_MIGRATIONS
+  migrations: readonly SqliteMigration[] = SQLITE_MIGRATIONS
 ): Promise<number> {
   const sorted = [...migrations].sort((a, b) => a.version - b.version);
+  let disabledForeignKeys = false;
 
   try {
+    const preCheck = await driver.transaction(async (tx) => getAppliedSchemaVersion(tx));
+    if (sorted.some((m) => m.version > preCheck && m.requiresForeignKeysDisabled)) {
+      await driver.execute('PRAGMA foreign_keys = OFF;');
+      disabledForeignKeys = true;
+    }
+
     return await driver.transaction(async (tx) => {
       let appliedVersion = await getAppliedSchemaVersion(tx);
 
@@ -84,6 +91,16 @@ export async function applyMigrations(
         appliedVersion = migration.version;
       }
 
+      if (disabledForeignKeys) {
+        const fkViolations = await tx.query<Record<string, unknown>>('PRAGMA foreign_key_check;');
+        if (fkViolations.length > 0) {
+          throw new SqliteDatabaseError(
+            'SQLITE_MIGRATION_FAILED',
+            `Foreign-key integrity check failed after schema migration (${fkViolations.length} violation(s)).`
+          );
+        }
+      }
+
       return appliedVersion;
     });
   } catch (err) {
@@ -96,6 +113,14 @@ export async function applyMigrations(
         err instanceof Error ? err.message : String(err)
       }`
     );
+  } finally {
+    if (disabledForeignKeys) {
+      try {
+        await driver.execute('PRAGMA foreign_keys = ON;');
+      } catch {
+        // Ignore cleanup restore failure on closed driver
+      }
+    }
   }
 }
 

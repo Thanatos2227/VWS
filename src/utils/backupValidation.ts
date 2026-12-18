@@ -24,7 +24,14 @@ export const REQUIRED_BACKUP_TABLES = [
   'backup_metadata'
 ] as const;
 
-export const OPTIONAL_V2_BACKUP_TABLES = ['custom_reminders'] as const;
+export const OPTIONAL_V2_BACKUP_TABLES = [
+  'invoice_payments',
+  'site_pending_payments',
+  'custom_reminders',
+  'next_due_reminder_states',
+  'staff_members',
+  'staff_daily_attendance'
+] as const;
 
 export const KNOWN_EXPORTED_TABLES = new Set<string>([
   ...REQUIRED_BACKUP_TABLES,
@@ -349,26 +356,24 @@ export async function validateAndMigrateBackupPayload(
     }
   }
 
-  // Handle custom_reminders (introduced in SQLite v2; empty in v1 backups)
-  if (tablesRaw.custom_reminders === undefined) {
-    if (isLegacyV1 || sqliteSchemaVersion === 1) {
-      normalizedTables.custom_reminders = [];
-      recordCounts.custom_reminders = 0;
+  // Handle optional v2+ / v5+ tables (default to empty when restoring earlier backup payloads)
+  for (const optionalTable of OPTIONAL_V2_BACKUP_TABLES) {
+    const rawTable = tablesRaw[optionalTable];
+    if (rawTable === undefined) {
+      normalizedTables[optionalTable] = [];
+      recordCounts[optionalTable] = 0;
+    } else if (!Array.isArray(rawTable)) {
+      validationErrors.push(`Invalid table array "${optionalTable}" in backup payload.`);
+      normalizedTables[optionalTable] = [];
+      recordCounts[optionalTable] = 0;
     } else {
-      normalizedTables.custom_reminders = [];
-      recordCounts.custom_reminders = 0;
+      const cleanRows = rawTable.filter(isPlainObject);
+      if (cleanRows.length !== rawTable.length) {
+        validationErrors.push(`Table "${optionalTable}" contains non-object row entries.`);
+      }
+      normalizedTables[optionalTable] = cleanRows;
+      recordCounts[optionalTable] = cleanRows.length;
     }
-  } else if (!Array.isArray(tablesRaw.custom_reminders)) {
-    validationErrors.push('Invalid table array "custom_reminders" in backup payload.');
-    normalizedTables.custom_reminders = [];
-    recordCounts.custom_reminders = 0;
-  } else {
-    const cleanCustom = tablesRaw.custom_reminders.filter(isPlainObject);
-    if (cleanCustom.length !== tablesRaw.custom_reminders.length) {
-      validationErrors.push('Table "custom_reminders" contains non-object row entries.');
-    }
-    normalizedTables.custom_reminders = cleanCustom;
-    recordCounts.custom_reminders = cleanCustom.length;
   }
 
   // Verify manifest recordCounts consistency when present
@@ -465,6 +470,7 @@ function validateRelationalIntegrity(
   const entryDates = checkUniqueKey(tables.accounts_daily, 'accounts_daily', 'entry_date', errors);
   checkUniqueKey(tables.accounts_audit_log, 'accounts_audit_log', 'revision_id', errors);
   const invoiceIds = checkUniqueKey(tables.invoices, 'invoices', 'invoice_id', errors);
+  checkUniqueKey(tables.invoice_payments, 'invoice_payments', 'payment_id', errors);
   checkUniqueKey(tables.invoices, 'invoices', 'invoice_number', errors, {
     normalize: (v) => v.trim().replace(/\s+/g, ' ').toLowerCase()
   });
@@ -475,6 +481,9 @@ function validateRelationalIntegrity(
   });
   checkUniqueKey(tables.service_reminders, 'service_reminders', 'reminder_id', errors);
   checkUniqueKey(tables.custom_reminders, 'custom_reminders', 'reminder_id', errors);
+  checkUniqueKey(tables.next_due_reminder_states, 'next_due_reminder_states', 'due_event_key', errors);
+  const staffIds = checkUniqueKey(tables.staff_members, 'staff_members', 'staff_id', errors);
+  checkUniqueKey(tables.staff_daily_attendance, 'staff_daily_attendance', 'attendance_id', errors);
   checkUniqueKey(tables.business_branding, 'business_branding', 'id', errors);
   checkUniqueKey(tables.app_settings, 'app_settings', 'key', errors);
   checkUniqueKey(tables.app_counters, 'app_counters', 'counter_name', errors);
@@ -521,6 +530,16 @@ function validateRelationalIntegrity(
     if (billP === null || discP === null || finP === null || billP < 0 || discP < 0 || finP !== billP - discP) {
       errors.push(`Invalid monetary paise fields in "site_versions" version "${String(sv.version_id)}".`);
     }
+    const rawCycle = sv.next_due_cycle;
+    if (
+      rawCycle !== undefined &&
+      rawCycle !== null &&
+      String(rawCycle).trim() !== '' &&
+      rawCycle !== '6_MONTH' &&
+      rawCycle !== '1_YEAR'
+    ) {
+      errors.push(`Invalid next_due_cycle "${String(rawCycle)}" in "site_versions" version "${String(sv.version_id)}".`);
+    }
   }
 
   // Type checks for accounts_daily
@@ -546,6 +565,32 @@ function validateRelationalIntegrity(
         `Foreign-key violation in "accounts_audit_log": revision "${String(log.revision_id)}" references missing entry_date "${dt}".`
       );
     }
+  }
+
+  // FK & uniqueness checks for staff_daily_attendance
+  const attNameKeys = new Set<string>();
+  for (const att of tables.staff_daily_attendance) {
+    const dt = String(att.entry_date ?? '');
+    const sid = String(att.staff_id ?? '');
+    if (!entryDates.has(dt)) {
+      errors.push(
+        `Foreign-key violation in "staff_daily_attendance": record "${String(att.attendance_id)}" references missing entry_date "${dt}".`
+      );
+    }
+    if (!staffIds.has(sid)) {
+      errors.push(
+        `Foreign-key violation in "staff_daily_attendance": record "${String(att.attendance_id)}" references missing staff_id "${sid}".`
+      );
+    }
+    const norm = String(att.normalized_name ?? att.staff_name_snapshot ?? '')
+      .trim()
+      .replace(/\s+/g, ' ')
+      .toLowerCase();
+    const pairKey = `${dt}::${norm}`;
+    if (attNameKeys.has(pairKey)) {
+      errors.push(`Duplicate staff_daily_attendance entry for "${norm}" on "${dt}".`);
+    }
+    attNameKeys.add(pairKey);
   }
 
   // FK & financial checks for invoices
@@ -582,10 +627,28 @@ function validateRelationalIntegrity(
       discP < 0 ||
       discP > subP ||
       totP !== subP - discP ||
-      paidP !== totP ||
-      dueP !== 0
+      paidP < 0 ||
+      paidP > totP ||
+      dueP !== totP - paidP
     ) {
       errors.push(`Invalid monetary paise totals in "invoices" for invoice "${String(inv.invoice_id)}".`);
+    }
+  }
+
+  for (const pay of tables.invoice_payments) {
+    if (!invoiceIds.has(String(pay.invoice_id ?? ''))) {
+      errors.push(
+        `Foreign-key violation in "invoice_payments": payment "${String(pay.payment_id)}" references missing invoice "${String(pay.invoice_id)}".`
+      );
+    }
+    if (!siteIds.has(String(pay.site_id ?? ''))) {
+      errors.push(
+        `Foreign-key violation in "invoice_payments": payment "${String(pay.payment_id)}" references missing site "${String(pay.site_id)}".`
+      );
+    }
+    const amt = assertSafeIntegerField(pay.amount_paise);
+    if (amt === null || amt <= 0) {
+      errors.push(`Invalid positive amount_paise in "invoice_payments" for payment "${String(pay.payment_id)}".`);
     }
   }
 

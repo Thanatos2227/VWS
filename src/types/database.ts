@@ -5,10 +5,19 @@ export interface TimestampLike {
   toDate(): Date;
 }
 
-export type PredefinedTankType = 'OHT' | 'UG';
+export type PredefinedTankType = 'OHT' | 'UG' | 'Sintex';
 export type TankType = PredefinedTankType | (string & {});
+export type TankMeasurementMode = 'LWB' | 'SINTEX';
+export type CustomerPrefix = 'Mr.' | 'Mrs.' | 'Ms.' | 'M/s.' | '';
 
-export type PaymentMode = 'Cash' | 'Online';
+export interface ExtraChargeSpec {
+  id?: string;
+  description: string;
+  amountPaise: number;
+}
+
+export type PaymentMode = 'GPay' | 'Cash' | 'Transfer' | 'Online';
+export type StoredPaymentMode = PaymentMode | (string & {});
 export type RecordStatus = 'ACTIVE' | 'SUPERSEDED';
 
 export type ExpenseCategory = 
@@ -22,11 +31,15 @@ export interface TankSpec {
   tankId?: string;
   tankIndex?: number;
   tankType: TankType;
+  measurementMode?: TankMeasurementMode | null;
   length: number;
   breadth: number;
   height: number;
   capacityLitres: number;
   capacity?: number;
+  qty?: number;
+  ratePaise?: number;
+  amountPaise?: number;
   measurementUnit?: 'Feet';
   capacityUnit?: 'Litres';
   notes?: string;
@@ -52,19 +65,24 @@ export interface SiteRecord {
   customerId?: string;
   workDate: string;
   originalServiceDate?: string;
+  customerPrefix?: CustomerPrefix;
   customerName: string;
   location: string;
   contactNumber: string;
   googleLocation?: string | GoogleLocationData | null;
   
   billNumber: string;
-  paymentMode: PaymentMode;
+  paymentMode: StoredPaymentMode;
   totalTanks: number;
   tanks: TankSpec[];
   
   billValuePaise: number;
   discountPaise: number;
+  extraCharges?: ExtraChargeSpec[];
+  extraChargesPaise?: number;
   finalValuePaise: number;
+  initialPaidPaise?: number | null;
+  nextDueCycle?: NextDueCycleType | null;
   
   version: number;
   originalRecordId: string;
@@ -92,14 +110,43 @@ export interface SalaryEntry {
   notes?: string;
 }
 
+export interface CustomExpenseEntry {
+  id: string;
+  categoryName: string;
+  amountPaise: number;
+}
+
 export type ExpenseItem = SalaryEntry;
+
+export type StaffType = 'PERMANENT' | 'TEMPORARY';
+export type AttendanceStatus = 'PRESENT' | 'ABSENT';
+
+export interface StaffMemberRecord {
+  staffId: string;
+  staffName: string;
+  staffType: StaffType;
+  isActive: boolean;
+  createdAt?: TimestampLike | Date;
+  updatedAt?: TimestampLike | Date;
+}
+
+export interface StaffDailyAttendanceEntry {
+  attendanceId?: string;
+  staffId?: string;
+  staffName: string;
+  staffType: StaffType;
+  status: AttendanceStatus;
+}
 
 export interface OfficialExpenseData {
   refreshmentPaise: number;
   transportPaise: number;
   sparesHOPaise: number;
+  customEntries?: CustomExpenseEntry[];
+  customTotalPaise?: number;
   staffAttendanceCount: number;
   staffAttendanceExpensePaise: number;
+  attendanceEntries?: StaffDailyAttendanceEntry[];
   salaryEntries?: SalaryEntry[];
   staffSalaryPaise: number;
   notes?: string;
@@ -112,6 +159,8 @@ export interface PersonalExpenseData {
   groceriesVegMilkPaise: number;
   lunchDinnerPaise: number;
   otherPaise: number;
+  customEntries?: CustomExpenseEntry[];
+  customTotalPaise?: number;
   notes?: string;
   totalPersonalPaise: number;
 }
@@ -314,6 +363,28 @@ export interface ServiceReminderItem {
   site: SiteRecord;
 }
 
+export type NextDueCycleType = '6_MONTH' | '1_YEAR';
+
+export type NextDueStatus =
+  | 'UPCOMING'
+  | 'DUE_SOON'
+  | 'DUE_TODAY'
+  | 'OVERDUE'
+  | 'REMINDER_SENT';
+
+export interface NextDueReminderStateRecord {
+  dueEventKey: string;
+  customerId?: string | null;
+  siteId: string;
+  serviceCycle: NextDueCycleType;
+  lastServiceDate: string;
+  nextDueDate: string;
+  reminderStatus: 'PENDING' | 'REMINDER_SENT';
+  reminderSentAt?: TimestampLike | Date | string | null;
+  notes?: string;
+  updatedAt: TimestampLike | Date;
+}
+
 export interface CustomServiceReminderRecord {
   reminderId: string;
   customerId?: string | null;
@@ -369,13 +440,16 @@ export interface InvoiceRecord {
   siteYear: number;
   invoiceDate: string;
   invoiceDateTimeIso: string;
+  customerPrefix?: CustomerPrefix;
   customerName: string;
   customerLocation: string;
   customerContact: string;
-  paymentMode: PaymentMode;
+  paymentMode: StoredPaymentMode;
   items: InvoiceLineItem[];
   subtotalPaise: number;
   discountPaise: number;
+  extraCharges?: ExtraChargeSpec[];
+  extraChargesPaise?: number;
   totalPaise: number;
   paidPaise: number;
   duePaise: number;
@@ -386,9 +460,25 @@ export interface InvoiceRecord {
   createdBy?: string;
 }
 
+export interface InvoicePaymentRecord {
+  paymentId: string;
+  invoiceId: string;
+  stableSiteId: string;
+  customerId?: string;
+  paymentDate: string;
+  paymentMode: StoredPaymentMode;
+  amountPaise: number;
+  notes?: string;
+  idempotencyKey?: string;
+  isDeleted: boolean;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
 export interface CustomerRecord {
   customerId: string;
   sequenceNumber: number;
+  customerPrefix?: CustomerPrefix;
   customerName: string;
   primaryLocation: string;
   contactNumber: string;
@@ -398,38 +488,4 @@ export interface CustomerRecord {
   createdAt: TimestampLike | Date;
   updatedAt: TimestampLike | Date;
   createdBy?: string;
-}
-
-export type ReminderStoredStatus = 'ACTIVE' | 'COMPLETED';
-
-export type ReminderComputedStatus = 'OVERDUE' | 'DUE_TODAY' | 'UPCOMING' | 'COMPLETED';
-
-export interface CustomerReminderRecord {
-  id: string;
-  customerKey: string;
-  sourceSiteId: string;
-  sourceSiteOriginalId: string;
-  customerName: string;
-  contactNumber: string;
-  location: string;
-  serviceDate: string;
-  intervalDays: number;
-  nextReminderDate: string;
-  isManualDate: boolean;
-  status: ReminderStoredStatus;
-  cycleNumber: number;
-  completedAt?: Timestamp | Date | string | null;
-  completionReason?: 'MANUAL_COMPLETE' | 'NEW_SERVICE_RECORDED' | null;
-  supersededByReminderId?: string | null;
-  isDeleted?: boolean;
-  createdAt: Timestamp | Date | string;
-  updatedAt: Timestamp | Date | string;
-  createdBy?: string;
-}
-
-export interface ReminderSettingsRecord {
-  id: 'default';
-  defaultIntervalDays: number;
-  updatedAt: Timestamp | Date | string;
-  updatedBy?: string;
 }

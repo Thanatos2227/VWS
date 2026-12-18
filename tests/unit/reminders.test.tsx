@@ -334,7 +334,7 @@ describe('Notification Bell, Panel & Popup UI Components', () => {
         onMarkAllAsRead={onMarkAllAsRead}
       />
     );
-    expect(screen.getByText(/No Annual Reminders This Month/i)).toBeInTheDocument();
+    expect(screen.getByText(/No Annual Reminders/i)).toBeInTheDocument();
 
     rerender(
       <NotificationPanel

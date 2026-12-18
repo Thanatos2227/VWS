@@ -1,119 +1,12 @@
 
 import { describe, it, expect, vi } from 'vitest';
-<<<<<<< HEAD
 import { render, screen, fireEvent, within } from '@testing-library/react';
 import { AppLayout } from '../../src/components/layout/AppLayout';
-=======
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import type { ReactNode } from 'react';
-import { OwnerAuthGuard } from '../../src/components/auth/OwnerAuthGuard';
-import { BrandingProvider } from '../../src/context/BrandingContext';
->>>>>>> origin/master
 import { DashboardScreen } from '../../src/components/dashboard/DashboardScreen';
 import { SiteEntryModal } from '../../src/components/sites/SiteEntryModal';
 import { SiteRecord, DailyAccountsRecord } from '../../src/types/database';
 import { formatIndianRupees } from '../../src/utils/money';
 
-<<<<<<< HEAD
-=======
-const renderOwnerAuthGuard = (children: ReactNode) => render(
-  <BrandingProvider>
-    <OwnerAuthGuard>{children}</OwnerAuthGuard>
-  </BrandingProvider>
-);
-
-describe('OwnerAuthGuard (SCR-01 & DOC-006 §2)', () => {
-  it('renders loading indicator while authentication is verifying', () => {
-    vi.spyOn(AuthContextModule, 'useAuth').mockReturnValue({
-      currentUser: null,
-      isOwner: false,
-      loading: true,
-      unauthorizedAttemptEmail: null,
-      signInWithGoogle: vi.fn(),
-      signOut: vi.fn(),
-      clearUnauthorizedState: vi.fn()
-    });
-
-    renderOwnerAuthGuard(<div>Protected App Content</div>);
-
-    expect(screen.getByText(/Verifying owner credentials/i)).toBeInTheDocument();
-    expect(screen.queryByText(/Protected App Content/i)).not.toBeInTheDocument();
-  });
-
-  it('strictly displays Unauthorized Access alert when a non-owner logs in', () => {
-    vi.spyOn(AuthContextModule, 'useAuth').mockReturnValue({
-      currentUser: null,
-      isOwner: false,
-      loading: false,
-      unauthorizedAttemptEmail: 'intruder@gmail.com',
-      signInWithGoogle: vi.fn(),
-      signOut: vi.fn(),
-      clearUnauthorizedState: vi.fn()
-    });
-
-    renderOwnerAuthGuard(<div>Protected App Content</div>);
-
-    expect(screen.getByText(/Unauthorized Access/i)).toBeInTheDocument();
-    expect(screen.getByText(/intruder@gmail.com/i)).toBeInTheDocument();
-    expect(screen.getByText(/Single-Owner Security Policy/i)).toBeInTheDocument();
-    expect(screen.queryByText(/Protected App Content/i)).not.toBeInTheDocument();
-  });
-
-  it('renders sign-in screen when unauthenticated', () => {
-    vi.spyOn(AuthContextModule, 'useAuth').mockReturnValue({
-      currentUser: null,
-      isOwner: false,
-      loading: false,
-      unauthorizedAttemptEmail: null,
-      signInWithGoogle: vi.fn(),
-      signOut: vi.fn(),
-      clearUnauthorizedState: vi.fn()
-    });
-
-    renderOwnerAuthGuard(<div>Protected App Content</div>);
-
-    expect(screen.getByText(/Sign in with Google/i)).toBeInTheDocument();
-    expect(screen.getByText(/vetriwatersolution@gmail.com/i)).toBeInTheDocument();
-    expect(screen.queryByText(/Protected App Content/i)).not.toBeInTheDocument();
-  });
-
-  it('renders protected app content when authenticated as authorized owner', () => {
-    vi.spyOn(AuthContextModule, 'useAuth').mockReturnValue({
-      currentUser: { email: 'vetriwatersolution@gmail.com' } as any,
-      isOwner: true,
-      loading: false,
-      unauthorizedAttemptEmail: null,
-      signInWithGoogle: vi.fn(),
-      signOut: vi.fn(),
-      clearUnauthorizedState: vi.fn()
-    });
-
-    renderOwnerAuthGuard(<div>Protected Owner Dashboard</div>);
-
-    expect(screen.getByText(/Protected Owner Dashboard/i)).toBeInTheDocument();
-  });
-
-  it('renders unauthorized access screen when attempted by previous owner email vetriwatersolutions@gmail.com', () => {
-    vi.spyOn(AuthContextModule, 'useAuth').mockReturnValue({
-      currentUser: null,
-      isOwner: false,
-      loading: false,
-      unauthorizedAttemptEmail: 'vetriwatersolutions@gmail.com',
-      signInWithGoogle: vi.fn(),
-      signOut: vi.fn(),
-      clearUnauthorizedState: vi.fn()
-    });
-
-    renderOwnerAuthGuard(<div>Protected Owner Dashboard</div>);
-
-    expect(screen.getByText(/Unauthorized Access/i)).toBeInTheDocument();
-    expect(screen.getByText(/vetriwatersolutions@gmail.com/i)).toBeInTheDocument();
-    expect(screen.getByText(/Access requires sign-in with/i)).toBeInTheDocument();
-    expect(screen.queryByText(/Protected Owner Dashboard/i)).not.toBeInTheDocument();
-  });
-});
-
->>>>>>> origin/master
 describe('SiteEntryModal Form (SCR-04, DEC-08, DEC-10, DEC-11, DEC-25)', () => {
   it('enforces strict OHT/UG selection without custom tank type inputs (DEC-25)', () => {
     render(
@@ -133,7 +26,7 @@ describe('SiteEntryModal Form (SCR-04, DEC-08, DEC-10, DEC-11, DEC-25)', () => {
     expect(screen.queryByPlaceholderText(/other/i)).not.toBeInTheDocument();
   });
 
-  it('provides explicit Cash and Online payment buttons (DEC-11)', () => {
+  it('provides explicit GPay, Cash, and Transfer payment buttons (DEC-11)', () => {
     render(
       <SiteEntryModal
         isOpen={true}
@@ -142,13 +35,12 @@ describe('SiteEntryModal Form (SCR-04, DEC-08, DEC-10, DEC-11, DEC-25)', () => {
       />
     );
 
-    const cashBtn = screen.getByRole('button', { name: /^Cash$/i });
-    const onlineBtn = screen.getByRole('button', { name: /^Online/i });
-    expect(cashBtn).toBeInTheDocument();
-    expect(onlineBtn).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^GPay$/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Cash$/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Transfer$/i })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Online/i })).not.toBeInTheDocument();
   });
 
-<<<<<<< HEAD
   it('preserves entered form data on save failure, shows sanitized error, and reuses idempotencyKey on retry', async () => {
     const onSubmit = vi
       .fn()
@@ -157,15 +49,6 @@ describe('SiteEntryModal Form (SCR-04, DEC-08, DEC-10, DEC-11, DEC-25)', () => {
     const onClose = vi.fn();
 
     render(
-=======
-  it('ignores repeated submits while a site entry is already saving', async () => {
-    let finishSubmit!: () => void;
-    const onSubmit = vi.fn(() => new Promise<void>((resolve) => {
-      finishSubmit = resolve;
-    }));
-    const onClose = vi.fn();
-    const { container } = render(
->>>>>>> origin/master
       <SiteEntryModal
         isOpen={true}
         onClose={onClose}
@@ -173,7 +56,6 @@ describe('SiteEntryModal Form (SCR-04, DEC-08, DEC-10, DEC-11, DEC-25)', () => {
       />
     );
 
-<<<<<<< HEAD
     fireEvent.change(screen.getByPlaceholderText(/Ramesh Kumar/i), { target: { value: 'Retry Customer' } });
     fireEvent.change(screen.getByPlaceholderText(/Anna Nagar/i), { target: { value: 'Tirupur' } });
     fireEvent.change(screen.getByPlaceholderText(/9842100000/i), { target: { value: '9842101234' } });
@@ -186,6 +68,7 @@ describe('SiteEntryModal Form (SCR-04, DEC-08, DEC-10, DEC-11, DEC-25)', () => {
     fireEvent.change(numberInputs[2], { target: { value: '6' } });
     fireEvent.change(numberInputs[3], { target: { value: '3000' } });
 
+    fireEvent.click(screen.getByTestId('site-entry-next-due-6m'));
     fireEvent.click(screen.getByRole('button', { name: /^Cash$/i }));
     fireEvent.click(screen.getByRole('button', { name: /Save Site Entry/i }));
 
@@ -204,42 +87,6 @@ describe('SiteEntryModal Form (SCR-04, DEC-08, DEC-10, DEC-11, DEC-25)', () => {
     const secondKey = onSubmit.mock.calls[1][0].idempotencyKey;
     expect(firstKey).toMatch(/^OP_IDEMP_SITE_CREATE_BILL-777_/);
     expect(secondKey).toBe(firstKey);
-=======
-    fireEvent.change(screen.getByPlaceholderText('e.g. Ramesh Kumar'), {
-      target: { value: 'Ramesh Kumar' }
-    });
-    fireEvent.change(screen.getByPlaceholderText('e.g. Anna Nagar, Madurai'), {
-      target: { value: 'Anna Nagar, Madurai' }
-    });
-    fireEvent.change(screen.getByPlaceholderText('e.g. 9842100000'), {
-      target: { value: '9842100000' }
-    });
-    fireEvent.change(screen.getByPlaceholderText('e.g. 10'), {
-      target: { value: '10' }
-    });
-    fireEvent.change(screen.getByPlaceholderText('e.g. 8'), {
-      target: { value: '8' }
-    });
-    fireEvent.change(screen.getByPlaceholderText('e.g. 6'), {
-      target: { value: '6' }
-    });
-    fireEvent.change(screen.getByPlaceholderText('e.g. 3500'), {
-      target: { value: '3500' }
-    });
-    fireEvent.change(screen.getByPlaceholderText('e.g. 1042 or VWS-502'), {
-      target: { value: 'VWS-502' }
-    });
-    fireEvent.click(screen.getByRole('button', { name: /^Cash$/i }));
-
-    const form = container.querySelector('form');
-    expect(form).not.toBeNull();
-    fireEvent.submit(form!);
-    fireEvent.submit(form!);
-
-    expect(onSubmit).toHaveBeenCalledTimes(1);
-    finishSubmit();
-    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
->>>>>>> origin/master
   });
 });
 
@@ -336,7 +183,6 @@ describe('DashboardScreen (SCR-02)', () => {
         accounts={[sampleAccountDay1, deletedAccountDay]}
         onOpenNewSiteModal={vi.fn()}
         onOpenAccountsEntry={vi.fn()}
-        onDownloadExcel={vi.fn()}
         onNavigateToTab={vi.fn()}
       />
     );
@@ -399,7 +245,6 @@ describe('DashboardScreen (SCR-02)', () => {
         accounts={[sampleAccountDay1, highExpenseDay]} // ₹1,500 + (₹100+₹200+₹300+₹3000 + ₹400 = ₹4,000) = ₹5,500 expense
         onOpenNewSiteModal={vi.fn()}
         onOpenAccountsEntry={vi.fn()}
-        onDownloadExcel={vi.fn()}
         onNavigateToTab={vi.fn()}
       />
     );
@@ -422,7 +267,6 @@ describe('DashboardScreen (SCR-02)', () => {
         accounts={[sampleAccountDay1, highExpenseDay]}
         onOpenNewSiteModal={vi.fn()}
         onOpenAccountsEntry={vi.fn()}
-        onDownloadExcel={vi.fn()}
         onNavigateToTab={vi.fn()}
       />
     );
@@ -477,17 +321,35 @@ describe('AppLayout Responsive Header & Hamburger Navigation', () => {
       </AppLayout>
     );
 
+    const desktopNav = screen.getByRole('navigation', { name: 'Desktop Navigation' });
+    expect(within(desktopNav).getAllByRole('button').map((b) => b.textContent?.trim())).toEqual([
+      'Dashboard',
+      'Site Details',
+      'Accounts',
+      'Report',
+      'Bill',
+      'Download'
+    ]);
+
     const menuBtn = screen.getByRole('button', { name: /Open navigation menu/i });
     fireEvent.click(menuBtn);
 
     const drawer = screen.getByRole('dialog', { name: /VWS Navigation Menu/i });
     expect(drawer).toBeInTheDocument();
 
-    expect(within(drawer).getByRole('button', { name: 'Dashboard' })).toBeInTheDocument();
-    expect(within(drawer).getByRole('button', { name: 'Site Details' })).toBeInTheDocument();
-    expect(within(drawer).getByRole('button', { name: 'Accounts' })).toBeInTheDocument();
-    expect(within(drawer).getByRole('button', { name: 'Backup' })).toBeInTheDocument();
-    expect(within(drawer).getByRole('button', { name: 'Trash' })).toBeInTheDocument();
+    const drawerNav = within(drawer).getByRole('navigation', { name: 'Menu Navigation' });
+    expect(within(drawerNav).getAllByRole('button').map((b) => b.textContent?.trim())).toEqual([
+      'Dashboard',
+      'Site Details',
+      'Accounts',
+      'Report',
+      'Bill',
+      'Download',
+      'Customers',
+      'Reminders',
+      'Backup',
+      'Recycle Bin'
+    ]);
     expect(within(drawer).getByText('Calendar Year')).toBeInTheDocument();
     expect(within(drawer).getByText('Connection Status')).toBeInTheDocument();
     expect(within(drawer).getByText('Profile')).toBeInTheDocument();

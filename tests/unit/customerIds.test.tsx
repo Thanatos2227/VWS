@@ -124,13 +124,7 @@ describe('VWS Automatic Unique Customer ID System', () => {
     expect(payload.customerId).toBe('VWS-CUS-000001');
   });
 
-  it('displays Customer ID with Copy button and supports Customer ID search in SiteListScreen', () => {
-    const writeText = vi.fn().mockResolvedValue(undefined);
-    Object.defineProperty(navigator, 'clipboard', {
-      value: { writeText },
-      configurable: true
-    });
-
+  it('searches customers cleanly in SiteListScreen without exposing VWS Customer ID badges or Copy ID buttons', () => {
     const site1 = makeSite({ id: 's1', customerId: 'VWS-CUS-000001', customerName: 'Alpha Textiles', billNumber: '101' });
     const site2 = makeSite({ id: 's2', customerId: 'VWS-CUS-000002', customerName: 'Beta Spinning', billNumber: '102' });
 
@@ -145,18 +139,16 @@ describe('VWS Automatic Unique Customer ID System', () => {
       />
     );
 
-    const searchInput = screen.getByPlaceholderText(/Search Customer ID/i);
-    fireEvent.change(searchInput, { target: { value: 'VWS-CUS-000002' } });
+    const searchInput = screen.getByPlaceholderText(/Search name, phone, location, or bill no/i);
+    fireEvent.change(searchInput, { target: { value: 'Beta Spinning' } });
 
     expect(screen.queryByText('Alpha Textiles')).toBeNull();
     expect(screen.getAllByText('Beta Spinning').length).toBeGreaterThan(0);
-
-    const copyBtn = screen.getAllByRole('button', { name: /Copy Customer ID VWS-CUS-000002/i })[0];
-    fireEvent.click(copyBtn);
-    expect(writeText).toHaveBeenCalledWith('VWS-CUS-000002');
+    expect(screen.queryByText(/VWS-CUS-/)).toBeNull();
+    expect(screen.queryByRole('button', { name: /Copy Customer ID/i })).toBeNull();
   });
 
-  it('shows immutable Customer ID badge on SiteEntryModal correction mode', () => {
+  it('omits Customer ID badge from SiteEntryModal correction mode while preserving customer link internally', () => {
     const site = makeSite({ customerId: 'VWS-CUS-000007', version: 1 });
     render(
       <SiteEntryModal
@@ -166,11 +158,11 @@ describe('VWS Automatic Unique Customer ID System', () => {
         existingRecord={site}
       />
     );
-    expect(screen.getByText('VWS-CUS-000007')).toBeInTheDocument();
-    expect(screen.getByText(/Permanent Customer ID \(Immutable\)/i)).toBeInTheDocument();
+    expect(screen.queryByText('VWS-CUS-000007')).toBeNull();
+    expect(screen.queryByText(/Permanent Customer ID/i)).toBeNull();
   });
 
-  it('retrieves customer by Customer ID in BillingScreen, displays linked sites & billing history, and shows Customer ID in InvoicePreviewModal', () => {
+  it('retrieves customer in BillingScreen without VWS Customer ID, displays linked sites & billing history, and omits Customer ID in InvoicePreviewModal', () => {
     const site1 = makeSite({ id: 's1', originalRecordId: 's1', customerId: 'VWS-CUS-000005', billNumber: '051', location: 'Unit 1' });
     const site2 = makeSite({ id: 's2', originalRecordId: 's2', customerId: 'VWS-CUS-000005', billNumber: '052', location: 'Unit 2' });
     const inv1: InvoiceRecord = buildInvoicePreviewFromSite(site1, DEFAULT_BUSINESS_BRANDING);
@@ -187,16 +179,18 @@ describe('VWS Automatic Unique Customer ID System', () => {
       />
     );
 
-    const searchInput = screen.getByPlaceholderText(/Search by Customer ID/i);
-    fireEvent.change(searchInput, { target: { value: 'VWS-CUS-000005' } });
+    const searchInput = screen.getByPlaceholderText(/Search receipt no\./i);
+    fireEvent.change(searchInput, { target: { value: 'T. Seeni Sulip' } });
 
-    const customerPill = screen.getAllByRole('button', { name: /VWS-CUS-000005/i })[0];
+    const customerPill = screen.getAllByRole('button', { name: /T\. Seeni Sulip/i })[0];
     fireEvent.click(customerPill);
 
     expect(screen.getByText(/Linked Sites \(2\)/i)).toBeInTheDocument();
     expect(screen.getByText(/Previous Billing History \(1\)/i)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /View Bill #051/i })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Create Bill/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Open Site$/i })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Create from Site/i })).toBeNull();
+    expect(screen.queryByText(/VWS-CUS-000005/i)).toBeNull();
 
     render(
       <InvoicePreviewModal
@@ -206,15 +200,16 @@ describe('VWS Automatic Unique Customer ID System', () => {
         isDraftPreview={false}
       />
     );
-    expect(screen.getByText(/Customer ID: VWS-CUS-000005/i)).toBeInTheDocument();
+    expect(screen.queryByText(/Customer ID:/i)).toBeNull();
+    expect(screen.queryByText(/VWS-CUS-000005/i)).toBeNull();
   });
 
-  it('includes Customer ID in Excel Customer Details export and generates Invoice + Customer Details PDFs with Customer ID', async () => {
+  it('omits Customer ID from Excel Customer Details export and generates Invoice + Customer Details PDFs without Customer ID', async () => {
     const site = makeSite({ customerId: 'VWS-CUS-000012' });
     const wb = await buildCustomerDetailsRangeWorkbook([site], '2026-01-01', '2026-12-31', DEFAULT_BUSINESS_BRANDING);
     const sheet = wb.getWorksheet('Customer Details Export')!;
-    expect(sheet.getRow(3).getCell(2).value).toBe('Customer ID');
-    expect(sheet.getRow(4).getCell(2).value).toBe('VWS-CUS-000012');
+    expect(sheet.getRow(2).getCell(2).value).toBe('Bill Number');
+    expect(sheet.getRow(3).getCell(2).value).toBe('002');
 
     const invoice = buildInvoicePreviewFromSite(site, DEFAULT_BUSINESS_BRANDING);
     const invPdf = await generateInvoicePdfDocument(invoice);

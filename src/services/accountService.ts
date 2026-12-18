@@ -1,5 +1,5 @@
 import { SqliteAccountsRepository } from '../repositories';
-import { DailyAccountsRecord, AuditLogEntry } from '../types/database';
+import { DailyAccountsRecord, AuditLogEntry, StaffMemberRecord } from '../types/database';
 import { toPaise } from '../utils/money';
 import {
   OfficialExpenseFormInput,
@@ -29,25 +29,52 @@ export async function saveDailyAccounts(
     ? official.salaryEntries!.reduce((sum, entry) => sum + (Number(entry.amountPaise) || 0), 0)
     : toPaise(official.staffSalary);
 
+  const hasOffCustom = Array.isArray(official.customEntries);
+  const mappedOffCustom = hasOffCustom
+    ? official.customEntries!.map((entry, idx) => ({
+        id: String(entry.id || `off_custom_${idx + 1}`),
+        categoryName: String(entry.categoryName || '').trim(),
+        amountPaise: toPaise(entry.amount)
+      }))
+    : undefined;
+
+  const hasPersCustom = Array.isArray(personal.customEntries);
+  const mappedPersCustom = hasPersCustom
+    ? personal.customEntries!.map((entry, idx) => ({
+        id: String(entry.id || `pers_custom_${idx + 1}`),
+        categoryName: String(entry.categoryName || '').trim(),
+        amountPaise: toPaise(entry.amount)
+      }))
+    : undefined;
+
+  const hasAttendanceEntries = Array.isArray(official.attendanceEntries);
+  const resolvedAttendanceCount =
+    hasAttendanceEntries && official.attendanceEntries!.length > 0
+      ? official.attendanceEntries!.filter((entry) => entry.status === 'PRESENT').length
+      : Math.max(0, Math.floor(official.staffAttendanceCount || 0));
+
   const saved = await repo.saveDailyAccounts({
     entryDate,
     official: {
-      refreshmentPaise: toPaise(official.refreshment),
-      transportPaise: toPaise(official.transport),
-      sparesHOPaise: toPaise(official.sparesHO),
-      staffAttendanceCount: Math.max(0, Math.floor(official.staffAttendanceCount || 0)),
+      refreshmentPaise: hasOffCustom ? 0 : toPaise(official.refreshment ?? 0),
+      transportPaise: hasOffCustom ? 0 : toPaise(official.transport ?? 0),
+      sparesHOPaise: hasOffCustom ? 0 : toPaise(official.sparesHO ?? 0),
+      ...(mappedOffCustom !== undefined ? { customEntries: mappedOffCustom } : {}),
+      staffAttendanceCount: resolvedAttendanceCount,
       staffAttendanceExpensePaise: toPaise(official.staffAttendanceExpense),
+      ...(hasAttendanceEntries ? { attendanceEntries: official.attendanceEntries } : {}),
       staffSalaryMode: hasIndividualEntries ? 'INDIVIDUAL' : 'COMBINED',
       staffSalaryPaise,
       salaryEntries: official.salaryEntries || [],
       notes: official.notes?.trim() || undefined
     },
     personal: {
-      transportPaise: toPaise(personal.transport),
-      refreshmentPaise: toPaise(personal.refreshment),
-      groceriesVegMilkPaise: toPaise(personal.groceriesVegMilk),
-      lunchDinnerPaise: toPaise(personal.lunchDinner),
-      otherPaise: toPaise(personal.other),
+      transportPaise: hasPersCustom ? 0 : toPaise(personal.transport ?? 0),
+      refreshmentPaise: hasPersCustom ? 0 : toPaise(personal.refreshment ?? 0),
+      groceriesVegMilkPaise: hasPersCustom ? 0 : toPaise(personal.groceriesVegMilk ?? 0),
+      lunchDinnerPaise: hasPersCustom ? 0 : toPaise(personal.lunchDinner ?? 0),
+      otherPaise: hasPersCustom ? 0 : toPaise(personal.other ?? 0),
+      ...(mappedPersCustom !== undefined ? { customEntries: mappedPersCustom } : {}),
       notes: personal.notes?.trim() || undefined
     },
     auditReason: auditReason?.trim() || undefined
@@ -103,4 +130,16 @@ export async function fetchAccountsForDateRange(
 ): Promise<DailyAccountsRecord[]> {
   const repo = new SqliteAccountsRepository();
   return repo.listDailyAccountsInRange(startDate, endDate);
+}
+
+export async function listSavedStaffMembers(): Promise<StaffMemberRecord[]> {
+  try {
+    const repo = new SqliteAccountsRepository();
+    if (typeof repo.listStaffMembers === 'function') {
+      return await repo.listStaffMembers();
+    }
+    return [];
+  } catch {
+    return [];
+  }
 }

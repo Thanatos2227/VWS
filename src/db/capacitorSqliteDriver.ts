@@ -71,7 +71,9 @@ export class CapacitorSqliteDriver implements SqliteDriver {
   }
 
   async execute(sql: string): Promise<void> {
-    return this.executeInternal(sql, true);
+    await this.txChain.catch(() => {});
+    const useImplicitTx = !/^\s*PRAGMA\b/i.test(sql);
+    return this.executeInternal(sql, useImplicitTx);
   }
 
   private async executeInternal(sql: string, useImplicitTx: boolean): Promise<void> {
@@ -88,6 +90,7 @@ export class CapacitorSqliteDriver implements SqliteDriver {
   }
 
   async run(statement: string, params: SqliteParam[] = []): Promise<SqliteRunResult> {
+    await this.txChain.catch(() => {});
     return this.runInternal(statement, params, true);
   }
 
@@ -114,6 +117,11 @@ export class CapacitorSqliteDriver implements SqliteDriver {
   }
 
   async query<T = Record<string, unknown>>(statement: string, params: SqliteParam[] = []): Promise<T[]> {
+    await this.txChain.catch(() => {});
+    return this.queryInternal<T>(statement, params);
+  }
+
+  private async queryInternal<T = Record<string, unknown>>(statement: string, params: SqliteParam[] = []): Promise<T[]> {
     this.assertOpen();
     try {
       const res = await CapacitorSQLite.query({
@@ -135,7 +143,7 @@ export class CapacitorSqliteDriver implements SqliteDriver {
         const result = await fn({
           execute: (sql) => this.executeInternal(sql, false),
           run: (statement, params) => this.runInternal(statement, params, false),
-          query: (statement, params) => this.query(statement, params)
+          query: (statement, params) => this.queryInternal(statement, params)
         });
         await CapacitorSQLite.commitTransaction({ database: this.dbName });
         return result;
@@ -155,6 +163,7 @@ export class CapacitorSqliteDriver implements SqliteDriver {
   }
 
   async close(): Promise<void> {
+    await this.txChain.catch(() => {});
     if (!this.opened) return;
     try {
       await CapacitorSQLite.close({ database: this.dbName });

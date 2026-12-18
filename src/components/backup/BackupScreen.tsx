@@ -244,12 +244,9 @@ export const BackupScreen: React.FC<BackupScreenProps> = ({
               <Database className="w-4 h-4" />
             </div>
             <h1 className="text-base sm:text-xl font-black text-slate-900 leading-snug break-words min-w-0">
-              Backup &amp; Local Export Center
+              Backup
             </h1>
           </div>
-          <p className="text-[11px] sm:text-xs text-slate-500 mt-1 break-words">
-            Selected-year Excel workbooks &amp; verified complete database JSON exports (Schema v{BACKUP_SCHEMA_VERSION}).
-          </p>
         </div>
 
         <div
@@ -312,10 +309,6 @@ export const BackupScreen: React.FC<BackupScreenProps> = ({
                 </h2>
               </div>
             </div>
-
-            <p className="text-xs text-slate-600 leading-relaxed">
-              Local Excel (.xlsx) workbook containing partitioned sheets (<span className="font-mono">{selectedYear} - Site Details</span> &amp; <span className="font-mono">{selectedYear} - Accounts</span>) with Excel formulas and calculated totals.
-            </p>
 
             <div className="p-3 bg-slate-50 rounded-xl border border-slate-100 text-[11px] text-slate-600 space-y-1">
               <div className="flex items-center justify-between">
@@ -386,10 +379,6 @@ export const BackupScreen: React.FC<BackupScreenProps> = ({
                 </h2>
               </div>
             </div>
-
-            <p className="text-xs text-slate-600 leading-relaxed">
-              Exports all years of sites (active, superseded corrections, soft-deleted), customers, daily accounts &amp; nested audit logs, invoices, branding, reminders, and recovery metadata with document IDs preserved (secrets excluded) and a companion SHA-256 file.
-            </p>
 
             <div className="p-3 bg-sky-50/70 rounded-xl border border-sky-100 text-[11px] text-slate-600 space-y-1">
               <div className="flex items-center justify-between">
@@ -480,23 +469,16 @@ export const BackupScreen: React.FC<BackupScreenProps> = ({
           </span>
         </div>
 
-        <div className="p-3 bg-amber-50/70 border border-amber-200/80 rounded-xl text-[11px] text-amber-950">
-          <strong>Owner Responsibility:</strong> Local backups remain strictly on this phone (never automatically uploaded to cloud storage). Share or copy verified backups to external USB/computer storage regularly to protect against phone loss or uninstallation.
-        </div>
-
         <div className="bg-slate-50 p-3.5 sm:p-4 rounded-2xl border border-slate-200 font-mono text-[11px] sm:text-xs text-slate-700 leading-relaxed space-y-1.5">
-          <div className="font-bold text-slate-800">Local Android Export Folder: Documents / VWS_Backups /</div>
-          <div className="pl-3 sm:pl-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-0.5">
+          <div className="font-bold text-slate-800">Documents / VWS_Backups /</div>
+          <div className="pl-3 sm:pl-4">
             <span className="font-semibold text-slate-800 break-all">├── Vetri_Water_Solutions.xlsx</span>
-            <span className="text-slate-500 text-[10px] sm:text-xs">Selected-Year Spreadsheet</span>
           </div>
-          <div className="pl-3 sm:pl-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-0.5">
+          <div className="pl-3 sm:pl-4">
             <span className="font-semibold text-slate-800">├── VWS_Complete_Database_Dump_*.json</span>
-            <span className="text-slate-500 text-[10px] sm:text-xs">Complete Offline SQLite JSON Snapshot</span>
           </div>
-          <div className="pl-3 sm:pl-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-0.5">
+          <div className="pl-3 sm:pl-4">
             <span className="font-semibold text-slate-800">└── *.json.sha256</span>
-            <span className="text-slate-500 text-[10px] sm:text-xs">Companion SHA-256 Checksum Manifest</span>
           </div>
         </div>
       </div>
@@ -507,11 +489,8 @@ export const BackupScreen: React.FC<BackupScreenProps> = ({
             <RotateCcw className="w-5 h-5 text-amber-700 shrink-0" />
             <div>
               <h3 className="font-bold text-slate-900 text-sm">
-                Offline Restore &amp; Dry-Run Verification
+                Restore &amp; Verification
               </h3>
-              <p className="text-[11px] text-slate-500">
-                Validates schema version, SHA-256 checksum, and record counts before touching SQLite.
-              </p>
             </div>
           </div>
           <span className="px-2.5 py-1 rounded-full text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200">
@@ -810,53 +789,6 @@ export const BackupScreen: React.FC<BackupScreenProps> = ({
           </div>
         )}
       </div>
-<<<<<<< HEAD
-=======
-
-      <div className="bg-white p-6 rounded-3xl border border-slate-200 shadow-xs space-y-4">
-        <div className="flex items-center gap-2">
-          <HardDrive className="w-5 h-5 text-slate-700" />
-          <h3 className="font-bold text-slate-900 text-sm">
-            Google Drive Storage Topology & Indefinite Retention
-          </h3>
-        </div>
-
-        <div className="bg-slate-50 p-4 rounded-2xl border border-slate-200 font-mono text-xs text-slate-700 leading-relaxed">
-          <div>My Google Drive /</div>
-          <div className="mt-1 ml-2 border-l border-slate-300 pl-3 space-y-1">
-            <div className="break-words">└── Vetri Water Solutions /</div>
-            <div className="flex flex-col sm:flex-row sm:flex-wrap sm:gap-x-2 sm:pl-4">
-              <span className="break-all">├── Vetri_Water_Solutions.xlsx</span>
-              <span className="break-words">&lt;-- Master Live Workbook (Always latest)</span>
-            </div>
-            <div className="flex flex-col sm:flex-row sm:flex-wrap sm:gap-x-2 sm:pl-4">
-              <span className="break-all">├── Backups /</span>
-              <span className="break-words">&lt;-- Type 1: Versioned Excel Snapshots</span>
-            </div>
-            <div className="flex flex-col sm:flex-row sm:flex-wrap sm:gap-x-2 sm:pl-4">
-              <span className="break-all">└── Database_Backups /</span>
-              <span className="break-words">&lt;-- Type 2: Complete JSON Dumps (Retained Forever)</span>
-            </div>
-          </div>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs text-slate-600">
-          <div className="p-3 bg-slate-50 rounded-xl border border-slate-100">
-            <strong className="text-slate-800 block mb-0.5">Autonomous Cron:</strong>
-            <span>Nightly at 23:00 IST via Cloud Scheduler (Firebase Blaze free tier).</span>
-          </div>
-          <div className="p-3 bg-slate-50 rounded-xl border border-slate-100">
-            <strong className="text-slate-800 block mb-0.5">Quota Monitoring:</strong>
-            <span>Alerts owner at 80% (12 GB) and 90% (13.5 GB) of 15 GB shared storage.</span>
-          </div>
-          <div className="p-3 bg-slate-50 rounded-xl border border-slate-100">
-            <strong className="text-slate-800 block mb-0.5">Non-Blocking:</strong>
-            <span>Drive token expiration never blocks core database operations or billing.</span>
-          </div>
-        </div>
-      </div>
-
->>>>>>> origin/master
     </div>
   );
 };

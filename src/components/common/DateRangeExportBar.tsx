@@ -4,7 +4,7 @@ import { validateDateRange } from '../../services/excelService';
 
 interface DateRangeExportBarProps {
   title: string;
-  subtitle: string;
+  subtitle?: string;
   defaultStartDate: string;
   defaultEndDate: string;
   matchingCount: (startDate: string, endDate: string) => number;
@@ -69,7 +69,7 @@ export const DateRangeExportBar: React.FC<DateRangeExportBarProps> = ({
             <Calendar className="w-4 h-4 text-sky-600 shrink-0" />
             <span>{title}</span>
           </h2>
-          <p className="text-[11px] text-slate-500">{subtitle}</p>
+          {subtitle && <p className="text-[11px] text-slate-500">{subtitle}</p>}
         </div>
         {!rangeError && (
           <span className="text-[11px] font-bold text-sky-700 bg-sky-50 px-2.5 py-0.5 rounded-full border border-sky-200 self-start sm:self-auto">

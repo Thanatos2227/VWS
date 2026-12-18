@@ -3,6 +3,7 @@ import React from 'react';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import StandaloneAppShell from '../../src/components/standalone/StandaloneAppShell';
 import { resetSqliteConnectionForTesting } from '../../src/db/sqliteConnection';
+import { CURRENT_SQLITE_SCHEMA_VERSION } from '../../src/db/migrations';
 import { NodeSqliteDriver } from '../../src/db/nodeSqliteDriver';
 
 const firebaseInitSpy = vi.fn();
@@ -32,18 +33,21 @@ describe('Task 23 & 24 — Complete Standalone App Startup Without Firebase & En
     render(React.createElement(StandaloneAppShell, { driverOverride: driver }));
 
     await waitFor(() => {
-      expect(screen.getByTestId('standalone-db-badge')).toHaveTextContent('SQLite v2 (node-sqlite)');
+      expect(screen.getByTestId('standalone-db-badge')).toHaveTextContent(
+        `SQLite v${CURRENT_SQLITE_SCHEMA_VERSION} (node-sqlite)`
+      );
     });
     expect(firebaseInitSpy).not.toHaveBeenCalled();
 
-    // Dashboard starts cleanly with operational metrics
-    expect(screen.getByText(/VWS Operations Cockpit/i)).toBeInTheDocument();
+    // Dashboard starts cleanly with operational metrics and no download button inside main Dashboard content
+    expect(screen.getByRole('heading', { name: /^Dashboard$/i })).toBeInTheDocument();
+    expect(within(screen.getByRole('main')).queryByRole('button', { name: /Download/i })).toBeNull();
     expect(screen.getByTestId('dashboard-operational-metrics')).toBeInTheDocument();
 
     // Open New Site Entry modal directly from Dashboard
     fireEvent.click(screen.getByRole('button', { name: /New Site Entry/i }));
     await waitFor(() => {
-      expect(screen.getByText(/New Customer Site Entry/i)).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: /^New Site Entry$/i })).toBeInTheDocument();
     });
 
     // Verify Payment Mode has NO preselected default before choosing Cash
@@ -59,40 +63,72 @@ describe('Task 23 & 24 — Complete Standalone App Startup Without Firebase & En
     fireEvent.change(spins[3], { target: { value: '5000' } });
     fireEvent.change(spins[4], { target: { value: '500' } });
 
+    fireEvent.click(screen.getByTestId('site-entry-next-due-6m'));
     fireEvent.click(screen.getByRole('button', { name: /Save Site Entry/i }));
     await waitFor(() => {
       expect(screen.getByRole('alert')).toHaveTextContent(/Payment mode selection is mandatory/i);
     });
 
     fireEvent.click(screen.getByRole('button', { name: /^Cash$/i }));
+    fireEvent.click(screen.getByTestId('site-entry-next-due-6m'));
     fireEvent.click(screen.getByRole('button', { name: /Save Site Entry/i }));
 
-    // Navigate to Site Details and verify persisted record
     await waitFor(() => {
-      expect(screen.queryByText(/New Customer Site Entry/i)).not.toBeInTheDocument();
+      expect(screen.getByTestId('site-entry-saved-icon')).toBeInTheDocument();
     });
-    fireEvent.click(screen.getByRole('button', { name: /View Sites Table/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^Cancel$/i }));
+
+    // Navigate to Site Details via Recent Customer Site Visits (ledger cards removed from Dashboard)
+    await waitFor(() => {
+      expect(screen.queryByTestId('site-entry-save-btn')).not.toBeInTheDocument();
+    });
+    expect(screen.queryByTestId('dashboard-card-sites')).toBeNull();
+    expect(screen.queryByTestId('dashboard-card-accounts')).toBeNull();
+    fireEvent.click(screen.getAllByRole('button', { name: /View All \(1\)/i })[0]);
 
     await waitFor(() => {
       expect(screen.getAllByText(/Kaveri Dyeing/).length).toBeGreaterThanOrEqual(1);
     });
-    expect(screen.getAllByText('VWS-CUS-000001').length).toBeGreaterThanOrEqual(1);
+    expect(screen.queryByText('VWS-CUS-000001')).toBeNull();
 
-    // Navigate to Customers module and verify auto-created customer appears
+    // Verify all 10 Menu navigation entries (including moved Customers, Reminders, Backup, Recycle Bin)
+    for (const label of ['Accounts', 'Report', 'Bill', 'Download', 'Dashboard']) {
+      fireEvent.click(screen.getByRole('button', { name: /Open navigation menu/i }));
+      const navDrawer = screen.getByRole('dialog', { name: /VWS Navigation Menu/i });
+      const navButtons = within(within(navDrawer).getByRole('navigation', { name: 'Menu Navigation' })).getAllByRole('button');
+      expect(navButtons.map((b) => b.textContent?.trim())).toEqual([
+        'Dashboard',
+        'Site Details',
+        'Accounts',
+        'Report',
+        'Bill',
+        'Download',
+        'Customers',
+        'Reminders',
+        'Backup',
+        'Recycle Bin'
+      ]);
+      fireEvent.click(within(navDrawer).getByRole('button', { name: label }));
+    }
+
+    // Verify preserved screens are accessible from Menu navigation (and Reminders from Dashboard shortcut)
     fireEvent.click(screen.getByRole('button', { name: /Open navigation menu/i }));
-    const drawer = screen.getByRole('dialog', { name: /VWS Navigation Menu/i });
-    fireEvent.click(within(drawer).getByRole('button', { name: 'Customers' }));
+    const customerDrawer = screen.getByRole('dialog', { name: /VWS Navigation Menu/i });
+    fireEvent.click(within(customerDrawer).getByRole('button', { name: 'Customers' }));
     await waitFor(() => {
-      expect(screen.getByText(/Customer Directory & History/i)).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: /^Customers$/i })).toBeInTheDocument();
       expect(screen.getByText(/Kaveri Dyeing/)).toBeInTheDocument();
     });
 
-    // Navigate to Billing, Reports, Reminders, Accounts, Branding Settings, Backup, Trash
-    for (const label of ['Billing', 'Accounts', 'Reports', 'Reminders', 'Backup', 'Trash', 'Logo & Signature Settings']) {
+    for (const preservedLabel of ['Bill', 'Reminders', 'Backup', 'Recycle Bin']) {
       fireEvent.click(screen.getByRole('button', { name: /Open navigation menu/i }));
-      const navDrawer = screen.getByRole('dialog', { name: /VWS Navigation Menu/i });
-      fireEvent.click(within(navDrawer).getByRole('button', { name: label }));
+      const d = screen.getByRole('dialog', { name: /VWS Navigation Menu/i });
+      fireEvent.click(within(d).getByRole('button', { name: preservedLabel }));
     }
+
+    fireEvent.click(screen.getByRole('button', { name: /Open navigation menu/i }));
+    fireEvent.click(within(screen.getByRole('dialog', { name: /VWS Navigation Menu/i })).getByRole('button', { name: 'Dashboard' }));
+    fireEvent.click(screen.getByTestId('dashboard-reminders-button'));
     expect(firebaseInitSpy).not.toHaveBeenCalled();
   });
 

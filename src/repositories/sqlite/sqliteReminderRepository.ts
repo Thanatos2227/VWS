@@ -1,6 +1,11 @@
 import { getActiveSqliteDriver } from '../../db/sqliteConnection';
 import { SqliteDatabaseError, type SqliteDriver } from '../../db/types';
-import type { CustomServiceReminderRecord, ServiceReminderStateRecord } from '../../types/database';
+import type {
+  CustomServiceReminderRecord,
+  NextDueCycleType,
+  NextDueReminderStateRecord,
+  ServiceReminderStateRecord
+} from '../../types/database';
 import type { ReminderRepository } from '../interfaces';
 
 const ISO_DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
@@ -275,5 +280,118 @@ export class SqliteReminderRepository implements ReminderRepository {
       `SELECT * FROM custom_reminders ORDER BY CASE WHEN status = 'PENDING' THEN 0 ELSE 1 END, due_date ASC;`
     );
     return rows.map(mapCustomReminderRow);
+  }
+
+  async upsertNextDueReminderState(input: {
+    dueEventKey: string;
+    customerId?: string | null;
+    siteId: string;
+    serviceCycle: NextDueCycleType;
+    lastServiceDate: string;
+    nextDueDate: string;
+    reminderStatus: 'PENDING' | 'REMINDER_SENT';
+    reminderSentAt?: string | null;
+    notes?: string;
+  }): Promise<NextDueReminderStateRecord> {
+    const driver = this.getDriverFn();
+    const dueEventKey = String(input.dueEventKey || '').trim();
+    const siteId = String(input.siteId || '').trim();
+    if (!dueEventKey || !siteId) {
+      throw new SqliteDatabaseError('SQLITE_VALIDATION_FAILED', 'dueEventKey and siteId are required.');
+    }
+    if (!ISO_DATE_REGEX.test(input.lastServiceDate) || !ISO_DATE_REGEX.test(input.nextDueDate)) {
+      throw new SqliteDatabaseError('SQLITE_VALIDATION_FAILED', 'Valid ISO dates are required for next due reminder state.');
+    }
+
+    const nowIso = new Date().toISOString();
+    const reminderSentAt =
+      input.reminderStatus === 'REMINDER_SENT'
+        ? input.reminderSentAt || nowIso
+        : null;
+
+    await driver.run(
+      `INSERT INTO next_due_reminder_states (
+        due_event_key, customer_id, site_id, service_cycle,
+        last_service_date, next_due_date, reminder_status, reminder_sent_at, notes, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(due_event_key) DO UPDATE SET
+        customer_id = excluded.customer_id,
+        site_id = excluded.site_id,
+        service_cycle = excluded.service_cycle,
+        last_service_date = excluded.last_service_date,
+        next_due_date = excluded.next_due_date,
+        reminder_status = excluded.reminder_status,
+        reminder_sent_at = COALESCE(excluded.reminder_sent_at, next_due_reminder_states.reminder_sent_at),
+        notes = excluded.notes,
+        updated_at = excluded.updated_at;`,
+      [
+        dueEventKey,
+        input.customerId?.trim() || null,
+        siteId,
+        input.serviceCycle,
+        input.lastServiceDate,
+        input.nextDueDate,
+        input.reminderStatus,
+        reminderSentAt,
+        input.notes?.trim() || null,
+        nowIso
+      ]
+    );
+
+    const rows = await driver.query<{
+      due_event_key: string;
+      customer_id: string | null;
+      site_id: string;
+      service_cycle: NextDueCycleType;
+      last_service_date: string;
+      next_due_date: string;
+      reminder_status: 'PENDING' | 'REMINDER_SENT';
+      reminder_sent_at: string | null;
+      notes: string | null;
+      updated_at: string;
+    }>('SELECT * FROM next_due_reminder_states WHERE due_event_key = ?;', [dueEventKey]);
+
+    const r = rows[0];
+    return {
+      dueEventKey: r.due_event_key,
+      customerId: r.customer_id,
+      siteId: r.site_id,
+      serviceCycle: r.service_cycle,
+      lastServiceDate: r.last_service_date,
+      nextDueDate: r.next_due_date,
+      reminderStatus: r.reminder_status,
+      reminderSentAt: r.reminder_sent_at ? new Date(r.reminder_sent_at) : null,
+      notes: r.notes || undefined,
+      updatedAt: new Date(r.updated_at)
+    };
+  }
+
+  async listNextDueReminderStates(): Promise<NextDueReminderStateRecord[]> {
+    const driver = this.getDriverFn();
+    const rows = await driver.query<{
+      due_event_key: string;
+      customer_id: string | null;
+      site_id: string;
+      service_cycle: NextDueCycleType;
+      last_service_date: string;
+      next_due_date: string;
+      reminder_status: 'PENDING' | 'REMINDER_SENT';
+      reminder_sent_at: string | null;
+      notes: string | null;
+      updated_at: string;
+    }>('SELECT * FROM next_due_reminder_states ORDER BY next_due_date ASC;');
+
+    return rows.map((r) => ({
+      dueEventKey: r.due_event_key,
+      customerId: r.customer_id,
+      siteId: r.site_id,
+      serviceCycle: r.service_cycle,
+      lastServiceDate: r.last_service_date,
+      nextDueDate: r.next_due_date,
+      reminderStatus: r.reminder_status,
+      reminderSentAt: r.reminder_sent_at ? new Date(r.reminder_sent_at) : null,
+      notes: r.notes || undefined,
+      updatedAt: new Date(r.updated_at)
+    }));
   }
 }

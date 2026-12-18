@@ -6,7 +6,15 @@ import {
   InvoiceRecord,
   SiteRecord
 } from '../types/database';
+import { formatCustomerDisplayName } from '../utils/customerPrefix';
 import { formatIndianRupees, toRupees } from '../utils/money';
+import {
+  computeInvoiceRowTotalPaise,
+  formatAmountInWordsINR,
+  formatTankCapacityDisplay,
+  formatTankMeasurementDisplay,
+  resolveInvoiceItemDetailsType
+} from '../utils/invoiceMath';
 import {
   buildDailyLedgerExportSummary,
   LedgerExpenseEntry,
@@ -17,9 +25,28 @@ import {
   SaveFileOptions,
   saveFileToDevice
 } from '../utils/fileDownloader';
+import { verifyAndNotifyInvoicePdfDownloaded } from '../utils/downloadNotification';
+import {
+  normalizeInvoiceLayoutMode,
+  normalizeThermalPaperSize,
+  sanitizeVwsFranchiseLabel,
+  sanitizeVwsInvoiceCompanyName,
+  sanitizeVwsInvoiceFooter,
+  sanitizeVwsServicesList,
+  THERMAL_PAPER_SPECS,
+  type InvoiceLayoutMode,
+  type ThermalPaperSize
+} from '../utils/thermalPrint';
 import { registerCalibriFont } from './pdfFontService';
 import { filterActiveSitesByDateRange } from './excelService';
 import { DEFAULT_BUSINESS_BRANDING, normalizeBusinessBranding } from './brandingService';
+import {
+  buildDownloadCenterAccountExportData,
+  buildDownloadCenterFileName,
+  buildDownloadCenterSiteExportData,
+  saveDownloadCenterExportAndNotify
+} from './downloadCenterService';
+import type { PdfDownloadNotificationResult } from '../utils/downloadNotification';
 
 function formatPdfCurrency(rupees: number, usesCalibri: boolean): string {
   const formatted = formatIndianRupees(rupees);
@@ -53,19 +80,7 @@ function safeAddDataUrlImage(
   }
 }
 
-function formatInvoiceDateTimeSafe(invoiceDateTimeIso?: string, invoiceDate?: string): string {
-  const raw = invoiceDateTimeIso || invoiceDate || '';
-  const parsed = new Date(raw);
-  if (!Number.isNaN(parsed.getTime())) {
-    return parsed.toLocaleString('en-IN', {
-      dateStyle: 'medium',
-      timeStyle: 'short'
-    });
-  }
-  return invoiceDate || 'N/A';
-}
-
-function buildSafeInvoicePdfFileName(invoiceNumber: string): string {
+export function buildSafeInvoicePdfFileName(invoiceNumber: string): string {
   const sanitized = String(invoiceNumber || '')
     .trim()
     .replace(/[^A-Za-z0-9_-]/g, '_')
@@ -75,364 +90,818 @@ function buildSafeInvoicePdfFileName(invoiceNumber: string): string {
   return `VWS_Invoice_${safeNum}.pdf`;
 }
 
-export async function generateInvoicePdfDocument(invoice: InvoiceRecord): Promise<jsPDF> {
+function formatInvoiceDateOnlySafe(
+  invoiceDate?: string,
+  invoiceDateTimeIso?: string
+): string {
+  const isoMatch = String(invoiceDate || '').trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (isoMatch) {
+    return `${isoMatch[3]}/${isoMatch[2]}/${isoMatch[1]}`;
+  }
+
+  const raw = invoiceDateTimeIso || invoiceDate || '';
+  const parsed = new Date(raw);
+  if (!Number.isNaN(parsed.getTime())) {
+    const day = String(parsed.getDate()).padStart(2, '0');
+    const month = String(parsed.getMonth() + 1).padStart(2, '0');
+    const year = parsed.getFullYear();
+    return `${day}/${month}/${year}`;
+  }
+  return invoiceDate || 'N/A';
+}
+
+const MANDATORY_INVOICE_COLUMNS = ['Qty', 'Details', 'Measurement', 'Capacity', 'Rate per Tank', 'Total'];
+
+function buildInvoiceSixColumnPdfRows(invoice: InvoiceRecord, usesCalibri: boolean): string[][] {
+  if (!Array.isArray(invoice.items) || invoice.items.length === 0) {
+    return [
+      [
+        '1',
+        'Tank Cleaning',
+        '—',
+        '—',
+        formatPdfCurrency(toRupees(invoice.subtotalPaise), usesCalibri),
+        formatPdfCurrency(toRupees(invoice.subtotalPaise), usesCalibri)
+      ]
+    ];
+  }
+  return invoice.items.map((item) => [
+    String(item.qty),
+    resolveInvoiceItemDetailsType(item),
+    formatTankMeasurementDisplay(item.measurements),
+    formatTankCapacityDisplay(item.capacityLitres),
+    formatPdfCurrency(toRupees(item.ratePaise), usesCalibri),
+    formatPdfCurrency(toRupees(computeInvoiceRowTotalPaise(item)), usesCalibri)
+  ]);
+}
+
+function getInvoiceTaxPaiseSafe(invoice: InvoiceRecord): number {
+  const raw = Number((invoice as { taxPaise?: number }).taxPaise);
+  return Number.isFinite(raw) && raw > 0 ? Math.round(raw) : 0;
+}
+
+function formatFranchiseDisplayPdf(franchiseLabel?: string | null): string {
+  const cleaned = sanitizeVwsFranchiseLabel(franchiseLabel);
+  if (!cleaned) return '';
+  return /franchise/i.test(cleaned) ? cleaned : `Franchisee: ${cleaned}`;
+}
+
+function drawSingleLineCenteredFooter(
+  doc: jsPDF,
+  footerText: string,
+  fontName: 'Calibri' | 'helvetica',
+  centerX: number,
+  cursorY: number,
+  maxWidth: number,
+  initialFontSize: number,
+  minFontSize: number
+): void {
+  const singleLine = sanitizeVwsInvoiceFooter(footerText);
+  let fontSize = initialFontSize;
+  doc.setFont(fontName, 'normal');
+  doc.setFontSize(fontSize);
+  while (fontSize > minFontSize && doc.getTextWidth(singleLine) > maxWidth) {
+    fontSize = Number((fontSize - 0.3).toFixed(1));
+    doc.setFontSize(fontSize);
+  }
+  doc.text(singleLine, centerX, cursorY, { align: 'center' });
+}
+
+function renderThermalInvoicePdfContent(
+  doc: jsPDF,
+  invoice: InvoiceRecord,
+  paperSize: ThermalPaperSize,
+  fontName: 'Calibri' | 'helvetica',
+  usesCalibri: boolean
+): number {
+  const spec = THERMAL_PAPER_SPECS[paperSize];
+  const is58 = paperSize === '58mm';
+  const pageWidth = spec.widthMm;
+  const margin = spec.marginMm;
+  const contentWidth = spec.contentWidthMm;
+  const centerX = pageWidth / 2;
+  const rightX = pageWidth - margin;
+
+  const branding = normalizeBusinessBranding(invoice.brandingSnapshot || DEFAULT_BUSINESS_BRANDING);
+  const companyName = sanitizeVwsInvoiceCompanyName(branding.businessName, branding.brandTagline);
+  const franchiseDisplay = formatFranchiseDisplayPdf(branding.franchiseLabel);
+  const servicesList = sanitizeVwsServicesList(branding.servicesList);
+  const footerText = sanitizeVwsInvoiceFooter(branding.thankYouMessage);
+  const taxPaise = getInvoiceTaxPaiseSafe(invoice);
+
+  let cursorY = is58 ? 3.5 : 4.5;
+
+  // A. Centered Company Header (Logo + VETRI WATER SOLUTIONS + Franchisee + Address + Contact)
+  const logoMaxW = is58 ? 15 : 18;
+  const logoMaxH = is58 ? 9 : 11;
+  const logoDrawn = branding.logoDataUrl
+    ? safeAddDataUrlImage(doc, branding.logoDataUrl, centerX - logoMaxW / 2, cursorY, logoMaxW, logoMaxH)
+    : false;
+  if (logoDrawn) {
+    cursorY += logoMaxH + 1.8;
+  } else {
+    const badgeW = is58 ? 10 : 11.5;
+    const badgeH = is58 ? 6 : 7;
+    doc.setFillColor(0, 0, 0);
+    doc.roundedRect(centerX - badgeW / 2, cursorY, badgeW, badgeH, 1.2, 1.2, 'F');
+    doc.setFont(fontName, 'bold');
+    doc.setFontSize(is58 ? 7.2 : 8.2);
+    doc.setTextColor(255, 255, 255);
+    doc.text('VWS', centerX, cursorY + (is58 ? 4.2 : 4.8), { align: 'center' });
+    cursorY += badgeH + 2;
+  }
+
+  doc.setTextColor(0, 0, 0);
+  doc.setFont(fontName, 'bold');
+  doc.setFontSize(is58 ? 9.2 : 10.5);
+  const companyLines = doc.splitTextToSize(companyName, contentWidth) as string[];
+  companyLines.forEach((line) => {
+    doc.text(line, centerX, cursorY, { align: 'center' });
+    cursorY += is58 ? 3.5 : 4.0;
+  });
+
+  if (franchiseDisplay) {
+    doc.setFont(fontName, 'bold');
+    doc.setFontSize(is58 ? 6.6 : 7.4);
+    const frLines = doc.splitTextToSize(franchiseDisplay, contentWidth) as string[];
+    frLines.forEach((line) => {
+      doc.text(line, centerX, cursorY, { align: 'center' });
+      cursorY += is58 ? 2.9 : 3.3;
+    });
+  }
+
+  doc.setFont(fontName, 'normal');
+  doc.setFontSize(is58 ? 6.5 : 7.5);
+  if (branding.serviceAreas) {
+    const areaLines = doc.splitTextToSize(branding.serviceAreas, contentWidth) as string[];
+    areaLines.forEach((line) => {
+      doc.text(line, centerX, cursorY, { align: 'center' });
+      cursorY += is58 ? 2.8 : 3.2;
+    });
+  }
+  if (branding.phoneNumber) {
+    doc.text(`Ph: ${branding.phoneNumber}`, centerX, cursorY, { align: 'center' });
+    cursorY += is58 ? 2.9 : 3.3;
+  }
+
+  // Thin horizontal separator + Service Bill banner
+  doc.setDrawColor(0, 0, 0);
+  doc.setLineWidth(0.25);
+  doc.line(margin, cursorY, rightX, cursorY);
+  cursorY += is58 ? 3.1 : 3.6;
+
+  doc.setFont(fontName, 'bold');
+  doc.setFontSize(is58 ? 8.2 : 9.2);
+  doc.text('Service Bill', centerX, cursorY, { align: 'center' });
+  cursorY += is58 ? 1.8 : 2.1;
+  doc.line(margin, cursorY, rightX, cursorY);
+  cursorY += is58 ? 3.0 : 3.4;
+
+  // B. Compact Left-Aligned Receipt & Customer Information (no extra indent)
+  const invoiceDateLabel = formatInvoiceDateOnlySafe(
+    invoice.invoiceDate,
+    invoice.invoiceDateTimeIso
+  );
+  const drawMetaLine = (label: string, val: string, boldVal = false) => {
+    doc.setFont(fontName, 'bold');
+    doc.setFontSize(is58 ? 6.6 : 7.4);
+    doc.setTextColor(0, 0, 0);
+    const labelText = `${label}: `;
+    const labelW = doc.getTextWidth(labelText);
+    doc.text(labelText, margin, cursorY);
+    doc.setFont(fontName, boldVal ? 'bold' : 'normal');
+    const wrapped = doc.splitTextToSize(val, Math.max(18, contentWidth - labelW)) as string[];
+    wrapped.forEach((line, idx) => {
+      doc.text(line, idx === 0 ? margin + labelW : margin, cursorY);
+      cursorY += is58 ? 2.8 : 3.2;
+    });
+  };
+
+  drawMetaLine('Receipt No.', invoice.invoiceNumber || 'Pending', true);
+  drawMetaLine('Receipt Date', invoiceDateLabel);
+  drawMetaLine('Customer', formatCustomerDisplayName(invoice.customerName, invoice.customerPrefix) || 'Customer', true);
+  if (invoice.customerLocation) {
+    drawMetaLine('Address', invoice.customerLocation);
+  }
+  if (invoice.customerContact) {
+    drawMetaLine('Mobile', invoice.customerContact);
+  }
+  drawMetaLine('Payment Mode', invoice.paymentMode || 'Cash', true);
+
+  cursorY += 0.6;
+  doc.setDrawColor(0, 0, 0);
+  doc.setLineWidth(0.25);
+  doc.line(margin, cursorY, rightX, cursorY);
+  cursorY += 1.8;
+
+  // C. Mandatory 6-Column Billing Table: Qty | Details | Measurement | Capacity | Rate per Tank | Total
+  const tableRows = buildInvoiceSixColumnPdfRows(invoice, usesCalibri);
+  const colWidths = is58
+    ? { qty: 5.0, details: 8.0, meas: 11.5, cap: 9.5, rate: 10.0, total: 10.0 }
+    : { qty: 6.5, details: 11.5, meas: 15.0, cap: 12.0, rate: 14.5, total: 14.5 };
+
+  autoTable(doc, {
+    startY: cursorY,
+    margin: { top: 2, left: margin, right: margin, bottom: 2 },
+    showHead: 'firstPage',
+    head: [MANDATORY_INVOICE_COLUMNS],
+    body: tableRows,
+    theme: 'plain',
+    styles: {
+      font: fontName,
+      fontSize: is58 ? 4.6 : 5.4,
+      cellPadding: is58
+        ? { top: 0.8, right: 0.35, bottom: 0.8, left: 0.35 }
+        : { top: 1.0, right: 0.5, bottom: 1.0, left: 0.5 },
+      overflow: 'linebreak',
+      textColor: [0, 0, 0],
+      lineColor: [0, 0, 0],
+      lineWidth: 0
+    },
+    headStyles: {
+      font: fontName,
+      fontStyle: 'bold',
+      fillColor: [0, 0, 0],
+      textColor: [255, 255, 255],
+      fontSize: is58 ? 4.7 : 5.5
+    },
+    columnStyles: {
+      0: { cellWidth: colWidths.qty, halign: 'center', fontStyle: 'bold' },
+      1: { cellWidth: colWidths.details, halign: 'left', fontStyle: 'bold' },
+      2: { cellWidth: colWidths.meas, halign: 'left' },
+      3: { cellWidth: colWidths.cap, halign: 'right' },
+      4: { cellWidth: colWidths.rate, halign: 'right' },
+      5: { cellWidth: colWidths.total, halign: 'right', fontStyle: 'bold' }
+    },
+    didDrawCell: (data) => {
+      if (data.section === 'body') {
+        doc.setDrawColor(160, 160, 160);
+        doc.setLineWidth(data.row.index === tableRows.length - 1 ? 0.25 : 0.1);
+        if (data.row.index === tableRows.length - 1) {
+          doc.setDrawColor(0, 0, 0);
+        }
+        doc.line(
+          data.cell.x,
+          data.cell.y + data.cell.height,
+          data.cell.x + data.cell.width,
+          data.cell.y + data.cell.height
+        );
+      }
+    }
+  });
+
+  cursorY =
+    ((doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY || cursorY + 12) + 3.5;
+
+  // D. Financial Summary (Subtotal, Conditional Discount/Tax, Grand Total, Paid Amount — ZERO Due Amount)
+  const drawSummaryLine = (label: string, value: string, bold = false, fontSize = is58 ? 7 : 8) => {
+    doc.setFont(fontName, bold ? 'bold' : 'normal');
+    doc.setFontSize(fontSize);
+    doc.setTextColor(0, 0, 0);
+    doc.text(label, margin, cursorY);
+    doc.text(value, rightX, cursorY, { align: 'right' });
+    cursorY += is58 ? 3.4 : 3.9;
+  };
+
+  drawSummaryLine('Subtotal', formatPdfCurrency(toRupees(invoice.subtotalPaise), usesCalibri));
+  if (invoice.discountPaise > 0) {
+    drawSummaryLine('Discount', `- ${formatPdfCurrency(toRupees(invoice.discountPaise), usesCalibri)}`);
+  }
+  const extraChargesList = Array.isArray(invoice.extraCharges) ? invoice.extraCharges : [];
+  const extraChargesPaise =
+    Number(invoice.extraChargesPaise) ||
+    extraChargesList.reduce((sum, item) => sum + (Number(item.amountPaise) || 0), 0);
+  if (extraChargesList.length > 0) {
+    extraChargesList.forEach((charge) => {
+      if ((charge.amountPaise || 0) > 0 || charge.description) {
+        drawSummaryLine(
+          charge.description || 'Extra Charge',
+          `+ ${formatPdfCurrency(toRupees(charge.amountPaise), usesCalibri)}`
+        );
+      }
+    });
+  } else if (extraChargesPaise > 0) {
+    drawSummaryLine('Extra Charges', `+ ${formatPdfCurrency(toRupees(extraChargesPaise), usesCalibri)}`);
+  }
+  if (taxPaise > 0) {
+    drawSummaryLine('Tax', formatPdfCurrency(toRupees(taxPaise), usesCalibri));
+  }
+
+  cursorY += 0.2;
+  doc.setDrawColor(0, 0, 0);
+  doc.setLineWidth(0.35);
+  doc.line(margin, cursorY, rightX, cursorY);
+  cursorY += is58 ? 3.6 : 4.2;
+  drawSummaryLine(
+    'Grand Total',
+    formatPdfCurrency(toRupees(invoice.totalPaise), usesCalibri),
+    true,
+    is58 ? 8.8 : 10
+  );
+  doc.line(margin, cursorY - 2.1, rightX, cursorY - 2.1);
+  cursorY += 2.2;
+
+  drawSummaryLine('Paid Amount', formatPdfCurrency(toRupees(invoice.paidPaise), usesCalibri), true);
+
+  // Amount in Words
+  const wordsText = formatAmountInWordsINR(invoice.totalPaise);
+  doc.setFont(fontName, 'bold');
+  doc.setFontSize(is58 ? 6.4 : 7.2);
+  doc.setTextColor(0, 0, 0);
+  const wordsLines = doc.splitTextToSize(`In Words: ${wordsText}`, contentWidth) as string[];
+  wordsLines.forEach((line) => {
+    doc.text(line, margin, cursorY);
+    cursorY += is58 ? 2.9 : 3.3;
+  });
+
+  // E. Our Service (Left) & Authorised Signatory (Right) on the SAME Horizontal Line
+  cursorY += 1.5;
+  doc.setDrawColor(0, 0, 0);
+  doc.setLineWidth(0.25);
+  doc.line(margin, cursorY, rightX, cursorY);
+  cursorY += is58 ? 3.0 : 3.4;
+
+  const bandStartY = cursorY;
+  const sigW = is58 ? 22 : 28;
+  const sigH = is58 ? 7.5 : 9.5;
+  const serviceMaxW = Math.max(22, contentWidth - sigW - 3);
+
+  let serviceEndY = bandStartY;
+  if (servicesList.length > 0) {
+    doc.setFont(fontName, 'bold');
+    doc.setFontSize(is58 ? 6.0 : 6.8);
+    doc.setTextColor(0, 0, 0);
+    doc.text('Our Service', margin, serviceEndY);
+    serviceEndY += is58 ? 2.7 : 3.1;
+
+    doc.setFont(fontName, 'normal');
+    doc.setFontSize(is58 ? 5.6 : 6.4);
+    const svcLines = doc.splitTextToSize(servicesList.join(', '), serviceMaxW) as string[];
+    svcLines.forEach((line) => {
+      doc.text(line, margin, serviceEndY);
+      serviceEndY += is58 ? 2.5 : 2.9;
+    });
+  }
+
+  let sigEndY = bandStartY;
+  doc.setFont(fontName, 'bold');
+  doc.setFontSize(is58 ? 6.2 : 7.0);
+  doc.setTextColor(0, 0, 0);
+  doc.text('AUTHORISED SIGNATORY', rightX, sigEndY, { align: 'right' });
+  sigEndY += 1.2;
+
+  if (branding.signatureDataUrl) {
+    safeAddDataUrlImage(doc, branding.signatureDataUrl, rightX - sigW, sigEndY, sigW, sigH);
+  }
+  sigEndY += sigH + 1.2;
+
+  doc.setLineWidth(0.25);
+  doc.line(rightX - sigW, sigEndY, rightX, sigEndY);
+  sigEndY += is58 ? 2.8 : 3.2;
+
+  doc.setFont(fontName, 'bold');
+  doc.setFontSize(is58 ? 6.4 : 7.2);
+  doc.text(companyName, rightX, sigEndY, { align: 'right' });
+  sigEndY += is58 ? 3.2 : 3.6;
+
+  cursorY = Math.max(serviceEndY + 2, sigEndY);
+
+  // F. Single-Line Centered Footer (never split by newlines)
+  doc.setDrawColor(0, 0, 0);
+  doc.setLineWidth(0.2);
+  doc.line(margin, cursorY, rightX, cursorY);
+  cursorY += is58 ? 3.0 : 3.5;
+
+  drawSingleLineCenteredFooter(
+    doc,
+    footerText,
+    fontName,
+    centerX,
+    cursorY,
+    contentWidth,
+    is58 ? 6.2 : 7.0,
+    4.2
+  );
+  cursorY += is58 ? 3.0 : 3.4;
+
+  return cursorY;
+}
+
+async function generateMinimalInvoicePdfDocument(invoice: InvoiceRecord): Promise<jsPDF> {
   const doc = new jsPDF({
     orientation: 'portrait',
     unit: 'mm',
     format: 'a4'
   });
-
   const fontName = await registerCalibriFont(doc);
   const usesCalibri = fontName === 'Calibri';
+
+  const pageWidth = doc.internal.pageSize.getWidth(); // 210 mm
+  const pageHeight = doc.internal.pageSize.getHeight(); // 297 mm
+  const margin = 12;
+  const rightX = pageWidth - margin; // 198 mm
+  const contentWidth = rightX - margin;
+
   const branding = normalizeBusinessBranding(invoice.brandingSnapshot || DEFAULT_BUSINESS_BRANDING);
+  const companyName = sanitizeVwsInvoiceCompanyName(branding.businessName, branding.brandTagline);
+  const franchiseDisplay = formatFranchiseDisplayPdf(branding.franchiseLabel);
+  const servicesList = sanitizeVwsServicesList(branding.servicesList);
+  const footerText = sanitizeVwsInvoiceFooter(branding.thankYouMessage);
+  const taxPaise = getInvoiceTaxPaiseSafe(invoice);
+  const invoiceDateLabel = formatInvoiceDateOnlySafe(
+    invoice.invoiceDate,
+    invoice.invoiceDateTimeIso
+  );
 
-  const pageWidth = doc.internal.pageSize.getWidth();
-  const pageHeight = doc.internal.pageSize.getHeight();
-  const margin = 14;
-  const contentWidth = pageWidth - margin * 2;
-  const footerReservedBottom = 26;
+  // Subtle top accent bar
+  doc.setFillColor(234, 88, 12);
+  doc.rect(0, 0, pageWidth, 2.2, 'F');
 
-  // Top Header Band
-  doc.setFillColor(2, 132, 199); // VWS Sky-600
-  doc.rect(0, 0, pageWidth, 4, 'F');
-
-  let headerTextX = margin;
+  // A. Compact Company Header (Left) + Service Bill & Left-Aligned Receipt Metadata
+  let cursorY = 10;
   const logoDrawn = branding.logoDataUrl
-    ? safeAddDataUrlImage(doc, branding.logoDataUrl, margin, 10, 26, 20)
+    ? safeAddDataUrlImage(doc, branding.logoDataUrl, margin, cursorY, 22, 13)
     : false;
   if (logoDrawn) {
-    headerTextX = margin + 30;
+    cursorY += 15.5;
   } else {
-    doc.setFillColor(2, 132, 199);
-    doc.roundedRect(margin, 10, 16, 16, 3, 3, 'F');
+    doc.setFillColor(234, 88, 12);
+    doc.roundedRect(margin, cursorY, 13, 8.5, 1.6, 1.6, 'F');
+    doc.setFont(fontName, 'bold');
+    doc.setFontSize(8.5);
     doc.setTextColor(255, 255, 255);
-    doc.setFont(fontName, 'bold');
-    doc.setFontSize(11);
-    doc.text('VWS', margin + 8, 19.5, { align: 'center' });
-    headerTextX = margin + 20;
+    doc.text('VWS', margin + 6.5, cursorY + 5.6, { align: 'center' });
+    cursorY += 12;
   }
 
-  const rightColMaxW = 64;
-  const leftColMaxW = Math.max(52, pageWidth - margin - headerTextX - rightColMaxW - 4);
-
-  let leftY = 14.5;
   doc.setTextColor(15, 23, 42);
   doc.setFont(fontName, 'bold');
-  doc.setFontSize(15.5);
-  const titleLines = doc.splitTextToSize(
-    branding.brandTagline || branding.businessName,
-    leftColMaxW
-  ) as string[];
-  doc.text(titleLines, headerTextX, leftY);
-  leftY += titleLines.length * 5.6;
+  doc.setFontSize(13);
+  const companyLines = doc.splitTextToSize(companyName, contentWidth) as string[];
+  companyLines.forEach((line) => {
+    doc.text(line, margin, cursorY);
+    cursorY += 5.0;
+  });
 
-  if (branding.franchiseLabel) {
+  if (franchiseDisplay) {
     doc.setFont(fontName, 'bold');
-    doc.setFontSize(9.5);
-    doc.setTextColor(3, 105, 161);
-    const franchiseLines = doc.splitTextToSize(branding.franchiseLabel, leftColMaxW) as string[];
-    doc.text(franchiseLines, headerTextX, leftY);
-    leftY += franchiseLines.length * 4.5;
-  }
-
-  doc.setFont(fontName, 'normal');
-  doc.setFontSize(9);
-  doc.setTextColor(71, 85, 105);
-  const areaLines = doc.splitTextToSize(branding.serviceAreas, leftColMaxW) as string[];
-  doc.text(areaLines, headerTextX, leftY);
-  leftY += areaLines.length * 4.3;
-
-  doc.text(`Phone: ${branding.phoneNumber}`, headerTextX, leftY);
-  leftY += 4.5;
-
-  // Right side INVOICE title
-  doc.setFont(fontName, 'bold');
-  doc.setFontSize(20);
-  doc.setTextColor(2, 132, 199);
-  doc.text('INVOICE', pageWidth - margin, 16, { align: 'right' });
-
-  let rightY = 22;
-  doc.setFont(fontName, 'normal');
-  doc.setFontSize(9.5);
-  doc.setTextColor(51, 65, 85);
-  const invNoLines = doc.splitTextToSize(
-    `Invoice No: ${invoice.invoiceNumber || 'N/A'}`,
-    rightColMaxW
-  ) as string[];
-  invNoLines.forEach((line) => {
-    doc.text(line, pageWidth - margin, rightY, { align: 'right' });
-    rightY += 4.6;
-  });
-
-  const dateDisplay = formatInvoiceDateTimeSafe(invoice.invoiceDateTimeIso, invoice.invoiceDate);
-  doc.text(`Date & Time: ${dateDisplay}`, pageWidth - margin, rightY, { align: 'right' });
-  rightY += 4.6;
-  doc.text(`Work Date: ${invoice.invoiceDate || 'N/A'}`, pageWidth - margin, rightY, { align: 'right' });
-  rightY += 4.5;
-
-  const dividerY = Math.max(36, leftY + 1, rightY + 1, logoDrawn ? 32 : 28);
-  doc.setDrawColor(203, 213, 225);
-  doc.setLineWidth(0.4);
-  doc.line(margin, dividerY, pageWidth - margin, dividerY);
-
-  // Bill To Card with adaptive wrapping so long names/locations never clip or collide
-  const cardY = dividerY + 4;
-  const cardLeftMaxW = contentWidth * 0.62 - 6;
-  const cardRightMaxW = contentWidth * 0.38 - 6;
-
-  doc.setFont(fontName, 'bold');
-  doc.setFontSize(11);
-  const custNameLines = doc.splitTextToSize(invoice.customerName || 'Customer', cardLeftMaxW) as string[];
-
-  doc.setFont(fontName, 'normal');
-  doc.setFontSize(9.5);
-  const custLocLines = doc.splitTextToSize(
-    `Location: ${invoice.customerLocation || 'N/A'}`,
-    cardLeftMaxW
-  ) as string[];
-  const custMobileLines = doc.splitTextToSize(
-    `Mobile: ${invoice.customerContact || 'N/A'}`,
-    cardLeftMaxW
-  ) as string[];
-
-  const leftCardContentH =
-    9.5 + custNameLines.length * 4.8 + custLocLines.length * 4.3 + custMobileLines.length * 4.3 + 2.5;
-  const rightCardContentH = 22;
-  const cardHeight = Math.max(24, leftCardContentH, rightCardContentH);
-
-  doc.setFillColor(248, 250, 252);
-  doc.roundedRect(margin, cardY, contentWidth, cardHeight, 2, 2, 'FD');
-
-  doc.setFont(fontName, 'bold');
-  doc.setFontSize(9);
-  doc.setTextColor(3, 105, 161);
-  doc.text('BILL TO (CUSTOMER DETAILS)', margin + 4, cardY + 5.5);
-  doc.text(
-    doc.splitTextToSize(`Customer ID: ${invoice.customerId || 'Unassigned'}`, cardRightMaxW) as string[],
-    pageWidth - margin - 4,
-    cardY + 5.5,
-    { align: 'right' }
-  );
-
-  let cardTextY = cardY + 11.2;
-  doc.setFont(fontName, 'bold');
-  doc.setFontSize(11);
-  doc.setTextColor(15, 23, 42);
-  doc.text(custNameLines, margin + 4, cardTextY);
-  cardTextY += custNameLines.length * 4.8;
-
-  doc.setFont(fontName, 'normal');
-  doc.setFontSize(9.5);
-  doc.setTextColor(71, 85, 105);
-  doc.text(custLocLines, margin + 4, cardTextY);
-  cardTextY += custLocLines.length * 4.3;
-  doc.text(custMobileLines, margin + 4, cardTextY);
-
-  doc.setFont(fontName, 'bold');
-  doc.setFontSize(9.5);
-  doc.setTextColor(15, 23, 42);
-  doc.text(`Payment Mode: ${invoice.paymentMode}`, pageWidth - margin - 4, cardY + 11.5, { align: 'right' });
-  doc.setFont(fontName, 'normal');
-  doc.setTextColor(22, 163, 74);
-  doc.text('Status: Paid in Full', pageWidth - margin - 4, cardY + 17, { align: 'right' });
-
-  // Itemized Table
-  const tableRows =
-    invoice.items.length > 0
-      ? invoice.items.map((item) => [
-          item.description,
-          String(item.qty),
-          formatPdfCurrency(toRupees(item.ratePaise), usesCalibri),
-          formatPdfCurrency(toRupees(item.amountPaise), usesCalibri)
-        ])
-      : [['Tank Cleaning Service', '1', formatPdfCurrency(toRupees(invoice.subtotalPaise), usesCalibri), formatPdfCurrency(toRupees(invoice.subtotalPaise), usesCalibri)]];
-
-  autoTable(doc, {
-    startY: cardY + cardHeight + 5,
-    margin: { top: 18, left: margin, right: margin, bottom: 22 },
-    showHead: 'everyPage',
-    head: [['Item', 'Qty', 'Rate', 'Amount']],
-    body: tableRows,
-    styles: {
-      font: fontName,
-      fontSize: 9.5,
-      cellPadding: 3.5,
-      overflow: 'linebreak',
-      textColor: [15, 23, 42],
-      lineColor: [226, 232, 240],
-      lineWidth: 0.25
-    },
-    headStyles: {
-      font: fontName,
-      fontStyle: 'bold',
-      fillColor: [2, 132, 199],
-      textColor: [255, 255, 255],
-      fontSize: 10
-    },
-    columnStyles: {
-      0: { cellWidth: 'auto', halign: 'left' },
-      1: { cellWidth: 16, halign: 'center' },
-      2: { cellWidth: 34, halign: 'right' },
-      3: { cellWidth: 34, halign: 'right', fontStyle: 'bold' }
-    },
-    alternateRowStyles: {
-      fillColor: [248, 250, 252]
-    }
-  });
-
-  const tableEndY = (doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY || 120;
-  let totalsY = tableEndY + 8;
-
-  // Totals Block (Right aligned)
-  const totalsBoxX = pageWidth - margin - 76;
-  const totalsBoxW = 76;
-  const totalsLines: Array<{ label: string; value: string; bold?: boolean; accent?: boolean }> = [
-    { label: 'Subtotal', value: formatPdfCurrency(toRupees(invoice.subtotalPaise), usesCalibri) }
-  ];
-  if (invoice.discountPaise > 0) {
-    totalsLines.push({
-      label: 'Discount',
-      value: `- ${formatPdfCurrency(toRupees(invoice.discountPaise), usesCalibri)}`
+    doc.setFontSize(9);
+    doc.setTextColor(30, 41, 59);
+    const frLines = doc.splitTextToSize(franchiseDisplay, contentWidth) as string[];
+    frLines.forEach((line) => {
+      doc.text(line, margin, cursorY);
+      cursorY += 4.2;
     });
   }
-  totalsLines.push(
-    { label: 'Total', value: formatPdfCurrency(toRupees(invoice.totalPaise), usesCalibri), bold: true, accent: true },
-    { label: 'Paid', value: formatPdfCurrency(toRupees(invoice.paidPaise), usesCalibri), bold: true },
-    { label: 'Due', value: formatPdfCurrency(toRupees(invoice.duePaise), usesCalibri), bold: true }
-  );
 
-  const totalsBoxH = totalsLines.length * 7 + 5;
-  if (totalsY + totalsBoxH > pageHeight - footerReservedBottom) {
-    doc.addPage();
-    totalsY = 20;
+  doc.setFont(fontName, 'normal');
+  doc.setFontSize(8.5);
+  doc.setTextColor(71, 85, 105);
+  if (branding.serviceAreas) {
+    const areaLines = doc.splitTextToSize(branding.serviceAreas, contentWidth) as string[];
+    areaLines.forEach((line) => {
+      doc.text(line, margin, cursorY);
+      cursorY += 3.9;
+    });
+  }
+  if (branding.phoneNumber) {
+    doc.setFont(fontName, 'bold');
+    doc.setTextColor(15, 23, 42);
+    doc.text(`Mob: ${branding.phoneNumber}`, margin, cursorY);
+    cursorY += 4.4;
   }
 
-  doc.setFillColor(248, 250, 252);
-  doc.setDrawColor(203, 213, 225);
-  doc.roundedRect(totalsBoxX, totalsY, totalsBoxW, totalsBoxH, 2, 2, 'FD');
+  cursorY += 1.5;
+  doc.setDrawColor(226, 232, 240);
+  doc.setLineWidth(0.35);
+  doc.line(margin, cursorY, rightX, cursorY);
+  cursorY += 5.2;
 
-  let lineY = totalsY + 6;
-  totalsLines.forEach((entry) => {
-    doc.setFont(fontName, entry.bold ? 'bold' : 'normal');
-    doc.setFontSize(entry.accent ? 11 : 9.5);
-    if (entry.accent) {
-      doc.setTextColor(3, 105, 161);
-    } else {
-      doc.setTextColor(15, 23, 42);
-    }
-    doc.text(entry.label, totalsBoxX + 4, lineY);
-    doc.text(entry.value, totalsBoxX + totalsBoxW - 4, lineY, { align: 'right' });
-    lineY += 7;
-  });
+  // Left-aligned Service Bill Title, Receipt No., and Receipt Date (never right-aligned)
+  doc.setFont(fontName, 'bold');
+  doc.setFontSize(13.5);
+  doc.setTextColor(234, 88, 12);
+  doc.text('Service Bill', margin, cursorY);
+  cursorY += 5.2;
 
-  // Footer Section: Our Services (left) + Authorized Signatory (right)
-  const wrappedServices = branding.servicesList.map((srv) =>
-    doc.splitTextToSize(`• ${srv}`, contentWidth - 62) as string[]
-  );
-  const serviceLineCount = wrappedServices.reduce((sum, lines) => sum + lines.length, 0);
-  const servicesBlockH = 9 + serviceLineCount * 4.8;
-  const sigBlockH = 26;
-  const footerBlockH = Math.max(servicesBlockH, sigBlockH);
+  doc.setFont(fontName, 'bold');
+  doc.setFontSize(9);
+  doc.setTextColor(15, 23, 42);
+  doc.text(`Receipt No.: ${invoice.invoiceNumber || 'Pending'}`, margin, cursorY);
+  cursorY += 4.4;
 
-  let footerStartY = Math.max(lineY + 10, 210);
-  if (footerStartY + footerBlockH > pageHeight - footerReservedBottom) {
-    if (lineY + 10 + footerBlockH <= pageHeight - footerReservedBottom) {
-      footerStartY = lineY + 10;
-    } else {
-      doc.addPage();
-      footerStartY = 22;
-    }
-  }
+  doc.setFont(fontName, 'normal');
+  doc.setFontSize(8.8);
+  doc.setTextColor(51, 65, 85);
+  doc.text(`Receipt Date: ${invoiceDateLabel}`, margin, cursorY);
+  cursorY += 4.5;
 
   doc.setDrawColor(226, 232, 240);
-  doc.line(margin, footerStartY - 4, pageWidth - margin, footerStartY - 4);
+  doc.line(margin, cursorY, rightX, cursorY);
+  cursorY += 4.8;
+
+  // B. Compact Left-Aligned Customer & Payment Info
+  doc.setFont(fontName, 'bold');
+  doc.setFontSize(7.8);
+  doc.setTextColor(234, 88, 12);
+  doc.text('BILLED TO', margin, cursorY);
+  cursorY += 4.2;
 
   doc.setFont(fontName, 'bold');
   doc.setFontSize(10);
   doc.setTextColor(15, 23, 42);
-  doc.text('Our Services:', margin, footerStartY + 2);
-
-  doc.setFont(fontName, 'normal');
-  doc.setFontSize(9.5);
-  doc.setTextColor(71, 85, 105);
-  let serviceY = footerStartY + 7.5;
-  wrappedServices.forEach((lines) => {
-    doc.text(lines, margin + 2, serviceY);
-    serviceY += lines.length * 4.8;
-  });
-
-  // Authorized Signature on Right
-  const sigRightX = pageWidth - margin;
-  if (branding.signatureDataUrl) {
-    safeAddDataUrlImage(doc, branding.signatureDataUrl, sigRightX - 42, footerStartY, 42, 16);
-  }
-  doc.setDrawColor(148, 163, 184);
-  doc.line(sigRightX - 46, footerStartY + 18, sigRightX, footerStartY + 18);
-  doc.setFont(fontName, 'bold');
-  doc.setFontSize(9.5);
-  doc.setTextColor(15, 23, 42);
-  doc.text(branding.authorizedSignatoryLabel || 'Authorized Signatory', sigRightX, footerStartY + 23, {
-    align: 'right'
-  });
-
-  // Bottom Thank-you & Branding Bar on final page
-  const bottomY = pageHeight - 22;
-  doc.setFont(fontName, 'bold');
-  doc.setFontSize(10.5);
-  doc.setTextColor(2, 132, 199);
-  doc.text(branding.thankYouMessage || 'Thank you for your business!', pageWidth / 2, bottomY, {
-    align: 'center'
-  });
-  doc.setFont(fontName, 'normal');
-  doc.setFontSize(8.5);
-  doc.setTextColor(100, 116, 139);
-  const contactLine = doc.splitTextToSize(
-    `${branding.businessName} • ${branding.serviceAreas} • Ph: ${branding.phoneNumber}`,
+  const custNameLines = doc.splitTextToSize(
+    formatCustomerDisplayName(invoice.customerName, invoice.customerPrefix) || 'Customer',
     contentWidth
   ) as string[];
-  doc.text(contactLine[0] || branding.businessName, pageWidth / 2, bottomY + 5, {
-    align: 'center'
+  custNameLines.forEach((line) => {
+    doc.text(line, margin, cursorY);
+    cursorY += 4.4;
   });
 
-  // Apply consistent continuation headers & Page X of Y numbering across all pages
-  const totalPages = doc.getNumberOfPages();
-  for (let i = 1; i <= totalPages; i++) {
-    doc.setPage(i);
-    if (i > 1) {
-      doc.setFillColor(2, 132, 199);
-      doc.rect(0, 0, pageWidth, 3, 'F');
-      doc.setFont(fontName, 'bold');
-      doc.setFontSize(9);
-      doc.setTextColor(3, 105, 161);
-      doc.text(
-        `${branding.businessName} — Invoice #${invoice.invoiceNumber} (Continued)`,
-        margin,
-        11
-      );
-      doc.setFont(fontName, 'normal');
-      doc.setTextColor(71, 85, 105);
-      doc.text(invoice.customerName || '', pageWidth - margin, 11, { align: 'right' });
-    }
-    doc.setFont(fontName, 'normal');
-    doc.setFontSize(8.5);
-    doc.setTextColor(100, 116, 139);
-    doc.text(`Invoice #${invoice.invoiceNumber || 'N/A'}`, margin, pageHeight - 8);
-    doc.text(`Page ${i} of ${totalPages}`, pageWidth - margin, pageHeight - 8, { align: 'right' });
+  doc.setFont(fontName, 'normal');
+  doc.setFontSize(8.6);
+  doc.setTextColor(51, 65, 85);
+  if (invoice.customerLocation) {
+    const locLines = doc.splitTextToSize(`Address: ${invoice.customerLocation}`, contentWidth) as string[];
+    locLines.forEach((line) => {
+      doc.text(line, margin, cursorY);
+      cursorY += 4.0;
+    });
   }
+  if (invoice.customerContact) {
+    doc.setFont(fontName, 'bold');
+    doc.text(`Mobile: ${invoice.customerContact}`, margin, cursorY);
+    cursorY += 4.1;
+  }
+  doc.setFont(fontName, 'normal');
+  doc.text(`Payment Mode: ${invoice.paymentMode || 'Cash'}`, margin, cursorY);
+  cursorY += 4.5;
+
+  // C. Full-Width 6-Column Billing Table: Qty | Details | Measurement | Capacity | Rate per Tank | Total
+  const tableRows = buildInvoiceSixColumnPdfRows(invoice, usesCalibri);
+  const colWidths = { qty: 14, details: 28, meas: 46, cap: 28, rate: 35, total: 35 };
+
+  autoTable(doc, {
+    startY: cursorY,
+    margin: { top: 12, left: margin, right: margin, bottom: 20 },
+    showHead: 'everyPage',
+    head: [MANDATORY_INVOICE_COLUMNS],
+    body: tableRows,
+    theme: 'plain',
+    styles: {
+      font: fontName,
+      fontSize: 8.6,
+      cellPadding: { top: 2.4, right: 2.0, bottom: 2.4, left: 2.0 },
+      overflow: 'linebreak',
+      textColor: [15, 23, 42],
+      lineColor: [226, 232, 240],
+      lineWidth: 0
+    },
+    headStyles: {
+      font: fontName,
+      fontStyle: 'bold',
+      fillColor: [248, 250, 252],
+      textColor: [15, 23, 42],
+      fontSize: 8.4
+    },
+    columnStyles: {
+      0: { cellWidth: colWidths.qty, halign: 'center', fontStyle: 'bold' },
+      1: { cellWidth: colWidths.details, halign: 'left', fontStyle: 'bold' },
+      2: { cellWidth: colWidths.meas, halign: 'left' },
+      3: { cellWidth: colWidths.cap, halign: 'right' },
+      4: { cellWidth: colWidths.rate, halign: 'right' },
+      5: { cellWidth: colWidths.total, halign: 'right', fontStyle: 'bold' }
+    },
+    didDrawCell: (data) => {
+      if (data.section === 'head') {
+        doc.setDrawColor(234, 88, 12);
+        doc.setLineWidth(0.45);
+        doc.line(
+          data.cell.x,
+          data.cell.y + data.cell.height,
+          data.cell.x + data.cell.width,
+          data.cell.y + data.cell.height
+        );
+      } else if (data.section === 'body') {
+        doc.setDrawColor(226, 232, 240);
+        doc.setLineWidth(data.row.index === tableRows.length - 1 ? 0.35 : 0.15);
+        doc.line(
+          data.cell.x,
+          data.cell.y + data.cell.height,
+          data.cell.x + data.cell.width,
+          data.cell.y + data.cell.height
+        );
+      }
+    }
+  });
+
+  cursorY =
+    ((doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY || cursorY + 20) + 6;
+  if (cursorY > pageHeight - 68) {
+    doc.addPage();
+    cursorY = 16;
+  }
+
+  // D. Minimal Financial Summary (Right) + Amount in Words (Left) — ZERO Due Amount
+  const leftNoteStartY = cursorY;
+  let noteY = leftNoteStartY;
+  const wordsText = formatAmountInWordsINR(invoice.totalPaise);
+  doc.setFont(fontName, 'bold');
+  doc.setFontSize(8.2);
+  doc.setTextColor(51, 65, 85);
+  doc.text('AMOUNT IN WORDS', margin, noteY);
+  noteY += 4.0;
+  doc.setFont(fontName, 'bold');
+  doc.setFontSize(8.8);
+  doc.setTextColor(15, 23, 42);
+  const wordsLines = doc.splitTextToSize(wordsText, 102) as string[];
+  wordsLines.forEach((line) => {
+    doc.text(line, margin, noteY);
+    noteY += 4.0;
+  });
+
+  const sumX = 124;
+  let sumY = leftNoteStartY;
+  const drawMinimalSummaryRow = (label: string, value: string, bold = false) => {
+    doc.setFont(fontName, bold ? 'bold' : 'normal');
+    doc.setFontSize(9.2);
+    doc.setTextColor(15, 23, 42);
+    doc.text(label, sumX, sumY);
+    doc.text(value, rightX, sumY, { align: 'right' });
+    sumY += 5.2;
+  };
+
+  drawMinimalSummaryRow('Subtotal', formatPdfCurrency(toRupees(invoice.subtotalPaise), usesCalibri));
+  if (invoice.discountPaise > 0) {
+    drawMinimalSummaryRow('Discount', `- ${formatPdfCurrency(toRupees(invoice.discountPaise), usesCalibri)}`);
+  }
+  const minExtraChargesList = Array.isArray(invoice.extraCharges) ? invoice.extraCharges : [];
+  const minExtraChargesPaise =
+    Number(invoice.extraChargesPaise) ||
+    minExtraChargesList.reduce((sum, item) => sum + (Number(item.amountPaise) || 0), 0);
+  if (minExtraChargesList.length > 0) {
+    minExtraChargesList.forEach((charge) => {
+      if ((charge.amountPaise || 0) > 0 || charge.description) {
+        drawMinimalSummaryRow(
+          charge.description || 'Extra Charge',
+          `+ ${formatPdfCurrency(toRupees(charge.amountPaise), usesCalibri)}`
+        );
+      }
+    });
+  } else if (minExtraChargesPaise > 0) {
+    drawMinimalSummaryRow('Extra Charges', `+ ${formatPdfCurrency(toRupees(minExtraChargesPaise), usesCalibri)}`);
+  }
+  if (taxPaise > 0) {
+    drawMinimalSummaryRow('Tax', formatPdfCurrency(toRupees(taxPaise), usesCalibri));
+  }
+
+  // Prominent Grand Total band
+  doc.setFillColor(234, 88, 12);
+  doc.roundedRect(sumX - 2, sumY - 4.0, rightX - sumX + 2, 7.8, 1.2, 1.2, 'F');
+  doc.setFont(fontName, 'bold');
+  doc.setFontSize(10.5);
+  doc.setTextColor(255, 255, 255);
+  doc.text('Grand Total', sumX + 1, sumY + 1.1);
+  doc.text(formatPdfCurrency(toRupees(invoice.totalPaise), usesCalibri), rightX - 1.5, sumY + 1.1, {
+    align: 'right'
+  });
+  sumY += 8.8;
+
+  drawMinimalSummaryRow('Paid Amount', formatPdfCurrency(toRupees(invoice.paidPaise), usesCalibri), true);
+
+  // E. Our Service (Left) & Authorised Signatory (Right) on the SAME Horizontal Line
+  cursorY = Math.max(noteY, sumY) + 8;
+  if (cursorY > pageHeight - 44) {
+    doc.addPage();
+    cursorY = 18;
+  }
+
+  doc.setDrawColor(226, 232, 240);
+  doc.setLineWidth(0.3);
+  doc.line(margin, cursorY - 3, rightX, cursorY - 3);
+
+  const bandStartY = cursorY + 1.5;
+  let serviceEndY = bandStartY;
+  if (servicesList.length > 0) {
+    doc.setFont(fontName, 'bold');
+    doc.setFontSize(8.2);
+    doc.setTextColor(15, 23, 42);
+    doc.text('OUR SERVICE', margin, serviceEndY);
+    serviceEndY += 4.0;
+    doc.setFont(fontName, 'normal');
+    doc.setFontSize(8.4);
+    doc.setTextColor(71, 85, 105);
+    const svcLines = doc.splitTextToSize(servicesList.join(', '), 112) as string[];
+    svcLines.forEach((line) => {
+      doc.text(line, margin, serviceEndY);
+      serviceEndY += 3.9;
+    });
+  }
+
+  let sigEndY = bandStartY;
+  doc.setFont(fontName, 'bold');
+  doc.setFontSize(8.4);
+  doc.setTextColor(234, 88, 12);
+  doc.text('AUTHORISED SIGNATORY', rightX, sigEndY, { align: 'right' });
+  sigEndY += 2.2;
+
+  if (branding.signatureDataUrl) {
+    safeAddDataUrlImage(doc, branding.signatureDataUrl, rightX - 44, sigEndY, 44, 14);
+  }
+  sigEndY += 15.5;
+
+  doc.setDrawColor(148, 163, 184);
+  doc.setLineWidth(0.35);
+  doc.line(rightX - 48, sigEndY, rightX, sigEndY);
+  sigEndY += 4.2;
+
+  doc.setFont(fontName, 'bold');
+  doc.setFontSize(9.2);
+  doc.setTextColor(15, 23, 42);
+  doc.text(companyName, rightX, sigEndY, { align: 'right' });
+  sigEndY += 6;
+
+  cursorY = Math.max(serviceEndY + 4, sigEndY);
+
+  // F. Single-Line Centered Footer (never split by newlines)
+  doc.setDrawColor(226, 232, 240);
+  doc.setLineWidth(0.3);
+  doc.line(margin, cursorY, rightX, cursorY);
+  cursorY += 5.2;
+
+  doc.setTextColor(71, 85, 105);
+  drawSingleLineCenteredFooter(
+    doc,
+    footerText,
+    fontName,
+    pageWidth / 2,
+    cursorY,
+    contentWidth,
+    8.6,
+    5.5
+  );
 
   return doc;
 }
 
-export async function generateInvoicePdfBlob(invoice: InvoiceRecord): Promise<Blob> {
-  const doc = await generateInvoicePdfDocument(invoice);
+export interface InvoicePdfOptions {
+  layout?: InvoiceLayoutMode;
+  paperSize?: ThermalPaperSize;
+}
+
+export async function generateInvoicePdfDocument(
+  invoice: InvoiceRecord,
+  options?: InvoicePdfOptions
+): Promise<jsPDF> {
+  const layout = normalizeInvoiceLayoutMode(options?.layout);
+  if (layout === 'minimal') {
+    return generateMinimalInvoicePdfDocument(invoice);
+  }
+
+  const paperSize = normalizeThermalPaperSize(options?.paperSize);
+  const spec = THERMAL_PAPER_SPECS[paperSize];
+
+  // Pass 1: measure exact required roll height on scratch page with same font metrics
+  const measureDoc = new jsPDF({
+    orientation: 'portrait',
+    unit: 'mm',
+    format: [spec.widthMm, 2000]
+  });
+  const fontName = await registerCalibriFont(measureDoc);
+  const usesCalibri = fontName === 'Calibri';
+  const measuredEndY = renderThermalInvoicePdfContent(measureDoc, invoice, paperSize, fontName, usesCalibri);
+  const exactHeightMm = Math.max(95, Math.ceil(measuredEndY + 4));
+
+  // Pass 2: render onto exact-sized continuous thermal roll document (no A4 squeezing or truncation)
+  const doc = new jsPDF({
+    orientation: 'portrait',
+    unit: 'mm',
+    format: [spec.widthMm, exactHeightMm]
+  });
+  const finalFont = await registerCalibriFont(doc);
+  renderThermalInvoicePdfContent(doc, invoice, paperSize, finalFont, finalFont === 'Calibri');
+
+  return doc;
+}
+
+export async function generateInvoicePdfBlob(
+  invoice: InvoiceRecord,
+  options?: InvoicePdfOptions
+): Promise<Blob> {
+  const doc = await generateInvoicePdfDocument(invoice, options);
   return doc.output('blob');
 }
 
+let invoiceDownloadSeq = 0;
+
 export async function downloadInvoicePdf(
   invoice: InvoiceRecord,
-  options?: SaveFileOptions
+  options?: SaveFileOptions & InvoicePdfOptions
 ): Promise<FileSaveResult> {
-  const blob = await generateInvoicePdfBlob(invoice);
+  const layout = normalizeInvoiceLayoutMode(options?.layout);
+  const paperSize = normalizeThermalPaperSize(options?.paperSize);
+  const blob = await generateInvoicePdfBlob(invoice, { layout, paperSize });
   const fileName = buildSafeInvoicePdfFileName(invoice.invoiceNumber);
   const res = await saveFileToDevice(fileName, blob, 'application/pdf', {
     ...options,
@@ -441,6 +910,26 @@ export async function downloadInvoicePdf(
   if (!res.success) {
     throw new Error(res.error || 'Failed to save Invoice PDF.');
   }
+
+  if (res.saveMethod === 'NATIVE_FILESYSTEM' && !res.fallbackFromNative) {
+    const savedFileName = res.fileName || fileName;
+    const downloadKey = `inv_${invoice.invoiceId}_${++invoiceDownloadSeq}_${Date.now()}_${savedFileName}`;
+    const notifResult = await verifyAndNotifyInvoicePdfDownloaded({
+      fileName: savedFileName,
+      fileUri: res.path,
+      downloadKey,
+      requestPermission: !options?.shareAfterSave
+    });
+    if (!notifResult.verified) {
+      throw new Error(notifResult.error || 'Saved Invoice PDF could not be verified on device.');
+    }
+    return {
+      ...res,
+      notificationShown: notifResult.notified,
+      notificationPermissionDenied: notifResult.permissionDenied
+    };
+  }
+
   return res;
 }
 
@@ -499,7 +988,6 @@ function applyLandscapePageNumbers(doc: jsPDF, fontName: 'Calibri' | 'helvetica'
     doc.setFontSize(8.5);
     doc.setTextColor(100, 116, 139);
     doc.text(`Page ${i} of ${totalPages}`, pageWidth - 12, pageHeight - 7, { align: 'right' });
-    doc.text('Vetri Water Solutions — Confidential Business Report', 12, pageHeight - 7);
   }
 }
 
@@ -530,26 +1018,30 @@ export async function generateCustomerDetailsPdfDocument(
   );
 
   let grossSum = 0;
-  let discountSum = 0;
   let finalSum = 0;
 
   const bodyRows = filtered.map((s) => {
     const gross = toRupees(s.billValuePaise);
-    const disc = toRupees(s.discountPaise);
     const finalVal = toRupees(s.finalValuePaise);
     grossSum += gross;
-    discountSum += disc;
     finalSum += finalVal;
 
     const tankTypes = s.tanks.map((t) => t.tankType).join('\n');
-    const dims = s.tanks.map((t) => `${t.length}x${t.breadth}x${t.height} ft`).join('\n');
+    const dims = s.tanks
+      .map((t) =>
+        Number(t.length) > 0 && Number(t.breadth) > 0 && Number(t.height) > 0
+          ? `${t.length}x${t.breadth}x${t.height} ft`
+          : t.measurementMode === 'SINTEX' || String(t.tankType || '').toLowerCase() === 'sintex'
+            ? 'Sintex'
+            : '-'
+      )
+      .join('\n');
     const caps = s.tanks.map((t) => `${t.capacityLitres.toLocaleString('en-IN')} L`).join('\n');
 
     return [
       s.workDate,
-      s.customerId || '-',
       s.billNumber,
-      s.customerName,
+      formatCustomerDisplayName(s.customerName, s.customerPrefix),
       s.location,
       s.contactNumber,
       String(s.totalTanks),
@@ -557,7 +1049,6 @@ export async function generateCustomerDetailsPdfDocument(
       dims,
       caps,
       formatPdfCurrency(gross, usesCalibri),
-      formatPdfCurrency(disc, usesCalibri),
       formatPdfCurrency(finalVal, usesCalibri),
       s.paymentMode
     ];
@@ -570,7 +1061,6 @@ export async function generateCustomerDetailsPdfDocument(
     head: [
       [
         'Date',
-        'Cust. ID',
         'Bill No.',
         'Customer Name',
         'Location',
@@ -580,7 +1070,6 @@ export async function generateCustomerDetailsPdfDocument(
         'Measurements',
         'Capacity (L)',
         'Gross (₹)',
-        'Disc (₹)',
         'Final (₹)',
         'Mode'
       ]
@@ -588,7 +1077,7 @@ export async function generateCustomerDetailsPdfDocument(
     body:
       bodyRows.length > 0
         ? bodyRows
-        : [['—', '—', '—', 'No customer site records found in selected date range', '', '', '', '', '', '', '', '', '', '']],
+        : [['—', '—', 'No records', '', '', '', '', '', '', '', '', '']],
     styles: {
       font: fontName,
       fontSize: 8,
@@ -606,20 +1095,18 @@ export async function generateCustomerDetailsPdfDocument(
       fontSize: 8.5
     },
     columnStyles: {
-      0: { cellWidth: 18 },
-      1: { cellWidth: 24 },
-      2: { cellWidth: 16 },
-      3: { cellWidth: 28 },
-      4: { cellWidth: 26 },
-      5: { cellWidth: 21 },
-      6: { cellWidth: 10, halign: 'center' },
-      7: { cellWidth: 12 },
+      0: { cellWidth: 21 },
+      1: { cellWidth: 20 },
+      2: { cellWidth: 38 },
+      3: { cellWidth: 36 },
+      4: { cellWidth: 24 },
+      5: { cellWidth: 11, halign: 'center' },
+      6: { cellWidth: 14 },
+      7: { cellWidth: 27 },
       8: { cellWidth: 22 },
-      9: { cellWidth: 20 },
-      10: { cellWidth: 20, halign: 'right' },
-      11: { cellWidth: 18, halign: 'right' },
-      12: { cellWidth: 22, halign: 'right', fontStyle: 'bold' },
-      13: { cellWidth: 16, halign: 'center' }
+      9: { cellWidth: 21, halign: 'right' },
+      10: { cellWidth: 22, halign: 'right', fontStyle: 'bold' },
+      11: { cellWidth: 17, halign: 'center' }
     },
     alternateRowStyles: {
       fillColor: [248, 250, 252]
@@ -635,7 +1122,7 @@ export async function generateCustomerDetailsPdfDocument(
   doc.setFontSize(9.5);
   doc.setTextColor(15, 23, 42);
   doc.text(
-    `Total Active Sites: ${filtered.length}   |   Gross: ${formatPdfCurrency(grossSum, usesCalibri)}   |   Discounts: ${formatPdfCurrency(discountSum, usesCalibri)}   |   Final Net Billing: ${formatPdfCurrency(finalSum, usesCalibri)}`,
+    `Total Active Sites: ${filtered.length}   |   Gross: ${formatPdfCurrency(grossSum, usesCalibri)}   |   Final Net Billing: ${formatPdfCurrency(finalSum, usesCalibri)}`,
     margin + 4,
     summaryY + 7.5
   );
@@ -777,7 +1264,7 @@ export async function generateOfficialExpensesPdfDocument(
     body:
       officialRows.length > 0
         ? officialRows
-        : [['—', 'Official', 'No official expenses recorded in selected date range', '—', '—', formatPdfCurrency(0, usesCalibri)]],
+        : [['—', 'Official', 'No records', '—', '—', formatPdfCurrency(0, usesCalibri)]],
     styles: {
       font: fontName,
       fontSize: 8.5,
@@ -822,11 +1309,11 @@ export async function generateOfficialExpensesPdfDocument(
   doc.setFont(fontName, 'normal');
   doc.setFontSize(8);
   doc.setTextColor(51, 65, 85);
-  doc.text(
-    `Refreshment: ${formatPdfCurrency(toRupees(summary.officialCategoryTotalsPaise['Refreshment'] || 0), usesCalibri)}  |  Transport: ${formatPdfCurrency(toRupees(summary.officialCategoryTotalsPaise['Transport'] || 0), usesCalibri)}  |  Spares/HO: ${formatPdfCurrency(toRupees(summary.officialCategoryTotalsPaise['Spares / HO'] || 0), usesCalibri)}  |  Attendance: ${formatPdfCurrency(toRupees(summary.officialCategoryTotalsPaise['Staff Attendance'] || 0), usesCalibri)}  |  Salary: ${formatPdfCurrency(toRupees(summary.officialCategoryTotalsPaise['Staff Salary'] || 0), usesCalibri)}`,
-    margin + 3,
-    cursorY + 9.5
-  );
+  const officialCatSummary = Object.entries(summary.officialCategoryTotalsPaise)
+    .filter(([, paise]) => paise > 0)
+    .map(([cat, paise]) => `${cat}: ${formatPdfCurrency(toRupees(paise), usesCalibri)}`)
+    .join('  |  ') || 'No official expenses recorded';
+  doc.text(officialCatSummary, margin + 3, cursorY + 9.5, { maxWidth: contentWidth - 6 });
 
   // B. PERSONAL EXPENSES SECTION
   cursorY = ensureSpace(cursorY + 17, 28);
@@ -859,7 +1346,7 @@ export async function generateOfficialExpensesPdfDocument(
     body:
       personalRows.length > 0
         ? personalRows
-        : [['—', 'Personal', 'No personal expenses recorded in selected date range', '—', formatPdfCurrency(0, usesCalibri)]],
+        : [['—', 'Personal', 'No records', '—', formatPdfCurrency(0, usesCalibri)]],
     styles: {
       font: fontName,
       fontSize: 8.5,
@@ -903,11 +1390,11 @@ export async function generateOfficialExpensesPdfDocument(
   doc.setFont(fontName, 'normal');
   doc.setFontSize(8);
   doc.setTextColor(51, 65, 85);
-  doc.text(
-    `Transport: ${formatPdfCurrency(toRupees(summary.personalCategoryTotalsPaise['Transport'] || 0), usesCalibri)}  |  Refreshment: ${formatPdfCurrency(toRupees(summary.personalCategoryTotalsPaise['Refreshment'] || 0), usesCalibri)}  |  Groceries/Veg/Milk: ${formatPdfCurrency(toRupees(summary.personalCategoryTotalsPaise['Groceries / Vegetables / Milk'] || 0), usesCalibri)}  |  Lunch/Dinner: ${formatPdfCurrency(toRupees(summary.personalCategoryTotalsPaise['Lunch / Dinner'] || 0), usesCalibri)}  |  Other: ${formatPdfCurrency(toRupees(summary.personalCategoryTotalsPaise['Other Personal'] || 0), usesCalibri)}`,
-    margin + 3,
-    cursorY + 9.5
-  );
+  const personalCatSummary = Object.entries(summary.personalCategoryTotalsPaise)
+    .filter(([, paise]) => paise > 0)
+    .map(([cat, paise]) => `${cat}: ${formatPdfCurrency(toRupees(paise), usesCalibri)}`)
+    .join('  |  ') || 'No personal expenses recorded';
+  doc.text(personalCatSummary, margin + 3, cursorY + 9.5, { maxWidth: contentWidth - 6 });
 
   // C. DAILY & RANGE SUMMARY SECTION
   cursorY = ensureSpace(cursorY + 17, 36);
@@ -1120,7 +1607,7 @@ export function buildFinancialReportData(
     return {
       date: s.workDate,
       customerId: s.customerId || '-',
-      customerName: s.customerName,
+      customerName: formatCustomerDisplayName(s.customerName, s.customerPrefix),
       siteId: s.id,
       billNumber: s.billNumber,
       amountPaise,
@@ -1171,6 +1658,12 @@ export function buildFinancialReportData(
         });
       };
 
+      if (Array.isArray(off.customEntries)) {
+        for (const item of off.customEntries) {
+          const catName = String(item?.categoryName || '').trim() || 'Official Expense';
+          pushOfficial(catName, `${catName}${offNote}`, item?.amountPaise ?? 0);
+        }
+      }
       pushOfficial('Refreshment', `Official refreshment & tea${offNote}`, off.refreshmentPaise);
       pushOfficial('Transport', `Official transport & fuel${offNote}`, off.transportPaise);
       pushOfficial('Spares / HO', `Spares, maintenance & HO${offNote}`, off.sparesHOPaise);
@@ -1234,6 +1727,12 @@ export function buildFinancialReportData(
         });
       };
 
+      if (Array.isArray(pers.customEntries)) {
+        for (const item of pers.customEntries) {
+          const catName = String(item?.categoryName || '').trim() || 'Personal Expense';
+          pushPersonal(catName, `${catName}${persNote}`, item?.amountPaise ?? 0);
+        }
+      }
       pushPersonal('Transport', `Personal transport${persNote}`, pers.transportPaise);
       pushPersonal('Refreshment', `Personal refreshment${persNote}`, pers.refreshmentPaise);
       pushPersonal('Groceries, Veg & Milk', `Groceries, vegetables & milk${persNote}`, pers.groceriesVegMilkPaise);
@@ -1342,17 +1841,12 @@ function drawFinancialReportPageChrome(
     doc.setLineWidth(0.3);
     doc.line(margin, 22.5, pageWidth - margin, 22.5);
 
-    // Bottom Footer with Date Range & Page Numbers on every page
+    // Bottom Footer with Page Numbers on every page
     doc.setDrawColor(226, 232, 240);
     doc.line(margin, pageHeight - 11.5, pageWidth - margin, pageHeight - 11.5);
     doc.setFont(fontName, 'normal');
     doc.setFontSize(8.5);
     doc.setTextColor(100, 116, 139);
-    doc.text(
-      `Vetri Water Solutions — Financial Summary (${startDate} to ${endDate})`,
-      margin,
-      pageHeight - 6.5
-    );
     doc.text(`Page ${i} of ${totalPages}`, pageWidth - margin, pageHeight - 6.5, {
       align: 'right'
     });
@@ -1385,12 +1879,11 @@ export async function generateFinancialReportPdfDocument(
   let y = headerTopMargin;
   const cardGap = 5;
   const cardW = (contentWidth - cardGap * 2) / 3;
-  const cardH = 19;
+  const cardH = 15;
 
   const kpiCards: Array<{
     title: string;
     value: string;
-    sub: string;
     fill: [number, number, number];
     border: [number, number, number];
     text: [number, number, number];
@@ -1398,7 +1891,6 @@ export async function generateFinancialReportPdfDocument(
     {
       title: 'TOTAL INCOME',
       value: formatPdfCurrency(report.totalIncomeRupees, usesCalibri),
-      sub: `${report.incomeRows.length} Active Site Collections`,
       fill: [236, 253, 245],
       border: [167, 243, 208],
       text: [4, 120, 87]
@@ -1406,7 +1898,6 @@ export async function generateFinancialReportPdfDocument(
     {
       title: 'TOTAL EXPENSES',
       value: formatPdfCurrency(report.totalExpenseRupees, usesCalibri),
-      sub: `Official + Personal (${report.expenseRows.length} Entries)`,
       fill: [254, 242, 242],
       border: [254, 202, 202],
       text: [185, 28, 28]
@@ -1414,7 +1905,6 @@ export async function generateFinancialReportPdfDocument(
     {
       title: 'CLOSING BALANCE',
       value: formatPdfCurrency(report.closingBalanceRupees, usesCalibri),
-      sub: 'Closing Balance = Total Income − Total Expenses',
       fill: [240, 249, 255],
       border: [186, 230, 253],
       text: [3, 105, 161]
@@ -1435,15 +1925,10 @@ export async function generateFinancialReportPdfDocument(
     doc.setFont(fontName, 'bold');
     doc.setFontSize(13.5);
     doc.text(card.value, x + 4, y + 12.2);
-
-    doc.setFont(fontName, 'normal');
-    doc.setFontSize(7.5);
-    doc.setTextColor(71, 85, 105);
-    doc.text(card.sub, x + 4, y + 16.8);
   });
 
   // 2. Income Details Section
-  y += cardH + 7;
+  y += cardH + 6;
   doc.setFont(fontName, 'bold');
   doc.setFontSize(10.5);
   doc.setTextColor(15, 23, 42);
@@ -1451,7 +1936,6 @@ export async function generateFinancialReportPdfDocument(
 
   const incomeTableBody = report.incomeRows.map((row) => [
     row.date,
-    row.customerId,
     row.customerName,
     row.siteId,
     row.billNumber,
@@ -1466,7 +1950,6 @@ export async function generateFinancialReportPdfDocument(
     head: [
       [
         'Date',
-        'Customer ID',
         'Customer Name',
         'Site ID',
         'Bill Number',
@@ -1480,8 +1963,7 @@ export async function generateFinancialReportPdfDocument(
         : [
             [
               '—',
-              '—',
-              'No collected income records found in selected date range',
+              'No records',
               '—',
               '—',
               formatPdfCurrency(0, usesCalibri),
@@ -1505,13 +1987,12 @@ export async function generateFinancialReportPdfDocument(
       fontSize: 8.5
     },
     columnStyles: {
-      0: { cellWidth: 22 },
-      1: { cellWidth: 30 },
+      0: { cellWidth: 24 },
+      1: { cellWidth: 78 },
       2: { cellWidth: 68 },
-      3: { cellWidth: 61 },
-      4: { cellWidth: 30 },
-      5: { cellWidth: 36, halign: 'right', fontStyle: 'bold' },
-      6: { cellWidth: 26, halign: 'center' }
+      3: { cellWidth: 34 },
+      4: { cellWidth: 38, halign: 'right', fontStyle: 'bold' },
+      5: { cellWidth: 31, halign: 'center' }
     },
     alternateRowStyles: {
       fillColor: [248, 250, 252]
@@ -1553,7 +2034,7 @@ export async function generateFinancialReportPdfDocument(
             [
               '—',
               '—',
-              'No expense records found in selected date range',
+              'No records',
               '—',
               formatPdfCurrency(0, usesCalibri)
             ]
@@ -1692,4 +2173,295 @@ export async function downloadFinancialReportPdf(
     path: res.path,
     shared: res.shared
   };
+}
+
+export async function generateDownloadCenterSitePdfDocument(
+  sites: SiteRecord[],
+  startDate: string,
+  endDate: string,
+  branding: BusinessBrandingConfig = DEFAULT_BUSINESS_BRANDING
+): Promise<jsPDF> {
+  const data = buildDownloadCenterSiteExportData(sites, startDate, endDate);
+  const doc = new jsPDF({
+    orientation: 'landscape',
+    unit: 'mm',
+    format: 'a4'
+  });
+
+  const fontName = await registerCalibriFont(doc);
+  const usesCalibri = fontName === 'Calibri';
+  const margin = 10;
+
+  const startY = addLandscapeReportHeader(
+    doc,
+    fontName,
+    'SITE DETAILS EXPORT',
+    data.startDateDisplay,
+    data.endDateDisplay,
+    branding
+  );
+
+  const bodyRows = data.rows.map((r) => [
+    r.siteNumber,
+    r.dateDisplay,
+    r.customerName,
+    r.contactNumber,
+    r.address,
+    r.billBookNumber,
+    r.tankType,
+    String(r.qty),
+    r.measurement,
+    r.capacityDisplay,
+    formatPdfCurrency(r.ratePerTankRupees, usesCalibri),
+    formatPdfCurrency(r.rowTotalRupees, usesCalibri),
+    r.isPrimarySiteRow && r.siteBillingTotalRupees !== null
+      ? formatPdfCurrency(r.siteBillingTotalRupees, usesCalibri)
+      : '-',
+    r.isPrimarySiteRow ? r.paymentMode : '-',
+    r.isPrimarySiteRow && r.paidAmountRupees !== null
+      ? formatPdfCurrency(r.paidAmountRupees, usesCalibri)
+      : '-',
+    r.isPrimarySiteRow && r.balanceDueRupees !== null
+      ? formatPdfCurrency(r.balanceDueRupees, usesCalibri)
+      : '-'
+  ]);
+
+  autoTable(doc, {
+    startY,
+    margin: { left: margin, right: margin, bottom: 14 },
+    showHead: 'everyPage',
+    head: [
+      [
+        'Site',
+        'Date',
+        'Customer',
+        'Contact',
+        'Address',
+        'Bill No.',
+        'Type',
+        'Qty',
+        'Size',
+        'Capacity',
+        'Rate/Tank',
+        'Row Total',
+        'Bill Total',
+        'Mode',
+        'Paid',
+        'Due'
+      ]
+    ],
+    body:
+      bodyRows.length > 0
+        ? bodyRows
+        : [['—', '—', 'No records', '', '', '', '', '', '', '', '', '', '', '', '', '']],
+    styles: {
+      font: fontName,
+      fontSize: 7.2,
+      cellPadding: 1.5,
+      overflow: 'linebreak',
+      textColor: [15, 23, 42],
+      lineColor: [226, 232, 240],
+      lineWidth: 0.2
+    },
+    headStyles: {
+      font: fontName,
+      fontStyle: 'bold',
+      fillColor: [2, 132, 199],
+      textColor: [255, 255, 255],
+      fontSize: 7.5
+    },
+    columnStyles: {
+      0: { cellWidth: 11 },
+      1: { cellWidth: 17 },
+      2: { cellWidth: 24 },
+      3: { cellWidth: 19 },
+      4: { cellWidth: 23 },
+      5: { cellWidth: 15 },
+      6: { cellWidth: 10 },
+      7: { cellWidth: 8, halign: 'center' },
+      8: { cellWidth: 19 },
+      9: { cellWidth: 16, halign: 'right' },
+      10: { cellWidth: 18, halign: 'right' },
+      11: { cellWidth: 18, halign: 'right' },
+      12: { cellWidth: 19, halign: 'right', fontStyle: 'bold' },
+      13: { cellWidth: 14, halign: 'center' },
+      14: { cellWidth: 18, halign: 'right' },
+      15: { cellWidth: 14, halign: 'right' }
+    },
+    alternateRowStyles: {
+      fillColor: [248, 250, 252]
+    }
+  });
+
+  const endY = (doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY || startY + 20;
+  const summaryY = endY + 6 > doc.internal.pageSize.getHeight() - 22 ? (doc.addPage(), 20) : endY + 6;
+  doc.setFillColor(241, 245, 249);
+  doc.roundedRect(margin, summaryY, doc.internal.pageSize.getWidth() - margin * 2, 12, 2, 2, 'F');
+  doc.setFont(fontName, 'bold');
+  doc.setFontSize(9);
+  doc.setTextColor(15, 23, 42);
+  doc.text(
+    `Sites: ${data.siteCount}   |   Total Billing: ${formatPdfCurrency(data.totalBillingRupees, usesCalibri)}   |   Total Paid: ${formatPdfCurrency(data.totalPaidRupees, usesCalibri)}   |   Balance Due: ${formatPdfCurrency(data.totalBalanceDueRupees, usesCalibri)}`,
+    margin + 4,
+    summaryY + 7.5
+  );
+
+  applyLandscapePageNumbers(doc, fontName);
+  return doc;
+}
+
+export async function generateDownloadCenterAccountPdfDocument(
+  sites: SiteRecord[],
+  accounts: DailyAccountsRecord[],
+  startDate: string,
+  endDate: string,
+  branding: BusinessBrandingConfig = DEFAULT_BUSINESS_BRANDING
+): Promise<jsPDF> {
+  const data = buildDownloadCenterAccountExportData(sites, accounts, startDate, endDate);
+  const doc = new jsPDF({
+    orientation: 'landscape',
+    unit: 'mm',
+    format: 'a4'
+  });
+
+  const fontName = await registerCalibriFont(doc);
+  const usesCalibri = fontName === 'Calibri';
+  const margin = 12;
+
+  const startY = addLandscapeReportHeader(
+    doc,
+    fontName,
+    'ACCOUNT DETAILS EXPORT',
+    data.startDateDisplay,
+    data.endDateDisplay,
+    branding
+  );
+
+  const bodyRows = data.rows.map((r) => [
+    r.dateDisplay,
+    r.transactionType,
+    r.category,
+    r.officialExpensePaise > 0 ? formatPdfCurrency(r.officialExpenseRupees, usesCalibri) : '-',
+    r.personalExpensePaise > 0 ? formatPdfCurrency(r.personalExpenseRupees, usesCalibri) : '-',
+    r.incomePaise > 0 ? formatPdfCurrency(r.incomeRupees, usesCalibri) : '-',
+    r.description,
+    r.paymentMode,
+    formatPdfCurrency(r.amountRupees, usesCalibri)
+  ]);
+
+  autoTable(doc, {
+    startY,
+    margin: { left: margin, right: margin, bottom: 14 },
+    showHead: 'everyPage',
+    head: [
+      [
+        'Date',
+        'Type',
+        'Category',
+        'Official (₹)',
+        'Personal (₹)',
+        'Income (₹)',
+        'Description / Reference',
+        'Mode',
+        'Amount (₹)'
+      ]
+    ],
+    body:
+      bodyRows.length > 0
+        ? bodyRows
+        : [['—', '—', '—', '-', '-', '-', 'No records', '-', formatPdfCurrency(0, usesCalibri)]],
+    styles: {
+      font: fontName,
+      fontSize: 8,
+      cellPadding: 2,
+      overflow: 'linebreak',
+      textColor: [15, 23, 42],
+      lineColor: [226, 232, 240],
+      lineWidth: 0.2
+    },
+    headStyles: {
+      font: fontName,
+      fontStyle: 'bold',
+      fillColor: [15, 23, 42],
+      textColor: [255, 255, 255],
+      fontSize: 8.5
+    },
+    columnStyles: {
+      0: { cellWidth: 22 },
+      1: { cellWidth: 28 },
+      2: { cellWidth: 32 },
+      3: { cellWidth: 24, halign: 'right' },
+      4: { cellWidth: 24, halign: 'right' },
+      5: { cellWidth: 24, halign: 'right' },
+      6: { cellWidth: 60 },
+      7: { cellWidth: 18, halign: 'center' },
+      8: { cellWidth: 28, halign: 'right', fontStyle: 'bold' }
+    },
+    alternateRowStyles: {
+      fillColor: [248, 250, 252]
+    }
+  });
+
+  const endY = (doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY || startY + 20;
+  const pageHeight = doc.internal.pageSize.getHeight();
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const summaryY = endY + 8 > pageHeight - 28 ? (doc.addPage(), 22) : endY + 8;
+
+  doc.setFillColor(241, 245, 249);
+  doc.roundedRect(margin, summaryY, pageWidth - margin * 2, 18, 2, 2, 'F');
+  const cols = [
+    { label: 'Total Income', value: formatPdfCurrency(data.totalIncomeRupees, usesCalibri), color: [21, 128, 61] as [number, number, number] },
+    { label: 'Official Expense', value: formatPdfCurrency(data.totalOfficialExpenseRupees, usesCalibri), color: [3, 105, 161] as [number, number, number] },
+    { label: 'Personal Expense', value: formatPdfCurrency(data.totalPersonalExpenseRupees, usesCalibri), color: [15, 118, 110] as [number, number, number] },
+    { label: 'Total Expense', value: formatPdfCurrency(data.totalExpenseRupees, usesCalibri), color: [185, 28, 28] as [number, number, number] },
+    { label: 'Net Balance', value: formatPdfCurrency(data.netBalanceRupees, usesCalibri), color: [15, 23, 42] as [number, number, number] }
+  ];
+  const colW = (pageWidth - margin * 2 - 8) / cols.length;
+  cols.forEach((c, idx) => {
+    const cx = margin + 4 + idx * colW;
+    doc.setFont(fontName, 'normal');
+    doc.setFontSize(8);
+    doc.setTextColor(71, 85, 105);
+    doc.text(c.label, cx, summaryY + 6.5);
+    doc.setFont(fontName, 'bold');
+    doc.setFontSize(9.5);
+    doc.setTextColor(...c.color);
+    doc.text(c.value, cx, summaryY + 13.5);
+  });
+
+  applyLandscapePageNumbers(doc, fontName);
+  return doc;
+}
+
+export async function downloadDownloadCenterSitePdf(
+  sites: SiteRecord[],
+  startDate: string,
+  endDate: string,
+  branding: BusinessBrandingConfig = DEFAULT_BUSINESS_BRANDING
+): Promise<FileSaveResult & { notificationResult?: PdfDownloadNotificationResult }> {
+  const fileName = buildDownloadCenterFileName('site', 'pdf', startDate, endDate);
+  const doc = await generateDownloadCenterSitePdfDocument(sites, startDate, endDate, branding);
+  const blob = doc.output('blob');
+  return saveDownloadCenterExportAndNotify({
+    fileName,
+    blob,
+    mimeType: 'application/pdf'
+  });
+}
+
+export async function downloadDownloadCenterAccountPdf(
+  sites: SiteRecord[],
+  accounts: DailyAccountsRecord[],
+  startDate: string,
+  endDate: string,
+  branding: BusinessBrandingConfig = DEFAULT_BUSINESS_BRANDING
+): Promise<FileSaveResult & { notificationResult?: PdfDownloadNotificationResult }> {
+  const fileName = buildDownloadCenterFileName('account', 'pdf', startDate, endDate);
+  const doc = await generateDownloadCenterAccountPdfDocument(sites, accounts, startDate, endDate, branding);
+  const blob = doc.output('blob');
+  return saveDownloadCenterExportAndNotify({
+    fileName,
+    blob,
+    mimeType: 'application/pdf'
+  });
 }

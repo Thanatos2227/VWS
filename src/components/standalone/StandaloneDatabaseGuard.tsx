@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { initializeStandaloneDatabase, type DatabaseInitState } from '../../db/sqliteConnection';
 import type { SqliteDriver } from '../../db/types';
-import { AlertTriangle, Database, Droplets, Loader2, RefreshCw } from 'lucide-react';
+import { AlertTriangle, Droplets, Loader2, RefreshCw } from 'lucide-react';
 
 interface StandaloneDatabaseGuardProps {
   children: (initState: DatabaseInitState) => React.ReactNode;
@@ -72,10 +72,7 @@ export const StandaloneDatabaseGuard: React.FC<StandaloneDatabaseGuardProps> = (
           <div className="w-12 h-12 rounded-xl bg-red-100 text-red-600 flex items-center justify-center mb-4">
             <AlertTriangle className="w-6 h-6" />
           </div>
-          <h2 className="text-lg font-bold text-slate-900 mb-1">Local Database Unavailable</h2>
-          <p className="text-xs text-slate-600 leading-relaxed mb-3">
-            Vetri Water Solutions could not open its local SQLite database. Business writes are disabled to prevent data loss.
-          </p>
+          <h2 className="text-lg font-bold text-slate-900 mb-3">Local Database Unavailable</h2>
           <div className="bg-red-50 border border-red-100 rounded-xl p-3 text-xs text-red-800 font-mono break-words mb-5">
             {initError || 'Unknown SQLite initialization error.'}
           </div>
@@ -87,10 +84,6 @@ export const StandaloneDatabaseGuard: React.FC<StandaloneDatabaseGuardProps> = (
             <RefreshCw className="w-4 h-4" />
             <span>Retry Database Initialization</span>
           </button>
-          <div className="mt-4 flex items-center gap-2 text-[11px] text-slate-500">
-            <Database className="w-3.5 h-3.5 shrink-0" />
-            <span>Requires Android Capacitor SQLite plugin or injected SQLite driver.</span>
-          </div>
         </div>
       </div>
     );

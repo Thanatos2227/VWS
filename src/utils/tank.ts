@@ -1,7 +1,8 @@
 
-import { TankType } from '../types/database';
+import { TankMeasurementMode, TankSpec, TankType } from '../types/database';
 
 export const CUBIC_FEET_TO_LITRES = 28.317;
+export const PREDEFINED_TANK_TYPES = ['OHT', 'UG', 'Sintex'] as const;
 
 export interface TankDimensions {
   length: number;
@@ -26,6 +27,37 @@ export function formatTankDetail(tankType: TankType, dimensions: TankDimensions)
   const litres = calculateTankCapacityLitres(dimensions);
   const formattedLitres = new Intl.NumberFormat('en-IN').format(litres);
   return `${tankType}: ${dimensions.length} x ${dimensions.breadth} x ${dimensions.height} ft (${formattedLitres} L)`;
+}
+
+export function resolveTankMeasurementMode(
+  tank: Pick<TankSpec, 'tankType' | 'measurementMode' | 'length' | 'breadth' | 'height'>
+): TankMeasurementMode | null {
+  if (tank.measurementMode === 'LWB' || tank.measurementMode === 'SINTEX') {
+    return tank.measurementMode;
+  }
+  if (Number(tank.length) > 0 && Number(tank.breadth) > 0 && Number(tank.height) > 0) {
+    return 'LWB';
+  }
+  if (String(tank.tankType || '').trim().toLowerCase() === 'sintex') {
+    return 'SINTEX';
+  }
+  return null;
+}
+
+export function formatTankRowMeasurementLabel(
+  tank: Pick<TankSpec, 'tankType' | 'measurementMode' | 'length' | 'breadth' | 'height'>
+): string {
+  const l = Number(tank.length) || 0;
+  const b = Number(tank.breadth) || 0;
+  const h = Number(tank.height) || 0;
+  if (l > 0 && b > 0 && h > 0) {
+    return `${l} ft × ${b} ft × ${h} ft`;
+  }
+  const mode = resolveTankMeasurementMode(tank);
+  if (mode === 'SINTEX') {
+    return 'Sintex';
+  }
+  return 'Optional / Not specified';
 }
 
 export function validateTankDimensions(dimensions: TankDimensions): {

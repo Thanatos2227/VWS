@@ -4,11 +4,6 @@ export default {
     "./src/**/*.{js,ts,jsx,tsx}",
   ],
   theme: {
-    fontFamily: {
-      sans: ['Calibri'],
-      serif: ['Calibri'],
-      mono: ['Calibri'],
-    },
     extend: {
       fontFamily: {
         sans: ['Calibri', 'Carlito', 'Segoe UI', 'Arial', 'sans-serif'],

@@ -1,5 +1,6 @@
 import { SqliteCustomerRepository } from '../repositories';
-import { CustomerRecord, SiteRecord } from '../types/database';
+import { CustomerPrefix, CustomerRecord, InvoiceRecord, SiteRecord } from '../types/database';
+import { formatCustomerDisplayName, normalizeCustomerPrefix } from '../utils/customerPrefix';
 
 export const CUSTOMER_ID_REGEX = /^VWS-CUS-\d{6,}$/;
 const customerListeners = new Set<() => void>();
@@ -59,10 +60,79 @@ export function subscribeCustomers(
 
 export interface CustomerDirectoryEntry {
   customerId: string;
+  customerPrefix?: CustomerPrefix;
   customerName: string;
   primaryLocation: string;
   contactNumber: string;
   siteCount: number;
+}
+
+/**
+ * Resolves consistent linked customer identity fields (prefix, name, phone) from the master record
+ * for display without mutating or rewriting historical SQLite site/invoice transaction rows.
+ */
+export function buildCustomerMasterMap(customers: CustomerRecord[]): Map<string, CustomerRecord> {
+  const map = new Map<string, CustomerRecord>();
+  for (const c of customers) {
+    if (c && c.customerId && !c.isDeleted) {
+      map.set(c.customerId, c);
+    }
+  }
+  return map;
+}
+
+export function applyCustomerMasterToSite(
+  site: SiteRecord,
+  customerMap: ReadonlyMap<string, CustomerRecord>
+): SiteRecord {
+  if (!site.customerId) return site;
+  const master = customerMap.get(site.customerId);
+  if (!master) return site;
+
+  const masterPrefix = normalizeCustomerPrefix(master.customerPrefix);
+  const sitePrefix = normalizeCustomerPrefix(site.customerPrefix);
+  const resolvedPrefix = masterPrefix || sitePrefix;
+  if (
+    master.customerName === site.customerName &&
+    resolvedPrefix === sitePrefix &&
+    master.contactNumber === site.contactNumber
+  ) {
+    return site;
+  }
+
+  return {
+    ...site,
+    customerPrefix: resolvedPrefix,
+    customerName: master.customerName,
+    contactNumber: master.contactNumber
+  };
+}
+
+export function applyCustomerMasterToInvoice(
+  invoice: InvoiceRecord,
+  customerMap: ReadonlyMap<string, CustomerRecord>
+): InvoiceRecord {
+  if (!invoice.customerId) return invoice;
+  const master = customerMap.get(invoice.customerId);
+  if (!master) return invoice;
+
+  const masterPrefix = normalizeCustomerPrefix(master.customerPrefix);
+  const invPrefix = normalizeCustomerPrefix(invoice.customerPrefix);
+  const resolvedPrefix = masterPrefix || invPrefix;
+  if (
+    master.customerName === invoice.customerName &&
+    resolvedPrefix === invPrefix &&
+    master.contactNumber === invoice.customerContact
+  ) {
+    return invoice;
+  }
+
+  return {
+    ...invoice,
+    customerPrefix: resolvedPrefix,
+    customerName: master.customerName,
+    customerContact: master.contactNumber
+  };
 }
 
 /**
@@ -79,6 +149,7 @@ export function buildCustomerDirectory(
     if (!c.customerId || c.isDeleted) return;
     map.set(c.customerId, {
       customerId: c.customerId,
+      customerPrefix: normalizeCustomerPrefix(c.customerPrefix),
       customerName: c.customerName,
       primaryLocation: c.primaryLocation,
       contactNumber: c.contactNumber,
@@ -95,6 +166,7 @@ export function buildCustomerDirectory(
     if (!existing) {
       map.set(custId, {
         customerId: custId,
+        customerPrefix: normalizeCustomerPrefix(s.customerPrefix),
         customerName: s.customerName,
         primaryLocation: s.location,
         contactNumber: s.contactNumber,
@@ -133,6 +205,9 @@ export function findPotentialCustomerMatches(
   return directory.filter((entry) => {
     const entryPhone = normalizePhoneDigits(entry.contactNumber);
     const entryName = normalizeNameText(entry.customerName);
+    const entryDisplayName = normalizeNameText(
+      formatCustomerDisplayName(entry.customerName, entry.customerPrefix)
+    );
     const phoneMatch =
       normPhone.length >= 7 &&
       entryPhone.length >= 7 &&
@@ -140,12 +215,13 @@ export function findPotentialCustomerMatches(
         (normPhone.length >= 10 &&
           entryPhone.length >= 10 &&
           entryPhone.slice(-10) === normPhone.slice(-10)));
-    const nameMatch = normName.length >= 3 && entryName === normName;
+    const nameMatch = normName.length >= 3 && (entryName === normName || entryDisplayName === normName);
     return phoneMatch || nameMatch;
   });
 }
 
 export async function createCustomerProfile(input: {
+  customerPrefix?: CustomerPrefix;
   customerName: string;
   primaryLocation: string;
   contactNumber: string;
@@ -158,6 +234,7 @@ export async function createCustomerProfile(input: {
 
 export async function updateCustomerProfile(input: {
   customerId: string;
+  customerPrefix?: CustomerPrefix;
   customerName: string;
   primaryLocation: string;
   contactNumber: string;

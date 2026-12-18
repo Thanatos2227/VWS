@@ -29,16 +29,11 @@
     --color-text-muted: #64748b;
   }
 
-<<<<<<< HEAD
   html {
     min-height: 100vh;
     min-height: 100dvh;
     overflow-x: clip;
     max-width: 100%;
-=======
-  html, body, #root, button, input, select, textarea, table, code, kbd, samp, pre {
-    font-family: Calibri;
->>>>>>> origin/master
   }
 
   body {
@@ -51,7 +46,6 @@
     -webkit-tap-highlight-color: transparent;
   }
 
-<<<<<<< HEAD
   @media print {
     header,
     #vws-navigation-drawer,
@@ -60,25 +54,6 @@
     }
     body {
       background: #ffffff !important;
-=======
-  .app-shell {
-    min-height: 100vh;
-    min-height: 100dvh;
-    padding-bottom: calc(3.25rem + env(safe-area-inset-bottom, 0px));
-  }
-
-  .app-header {
-    padding-top: env(safe-area-inset-top, 0px);
-  }
-
-  .app-bottom-nav {
-    padding: 0.25rem 0.375rem calc(0.25rem + env(safe-area-inset-bottom, 0px));
-  }
-
-  @media (min-width: 1280px) {
-    .app-shell {
-      padding-bottom: 0;
->>>>>>> origin/master
     }
   }
 

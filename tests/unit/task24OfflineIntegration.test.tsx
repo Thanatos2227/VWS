@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { NodeSqliteDriver } from '../../src/db/nodeSqliteDriver';
+import { CURRENT_SQLITE_SCHEMA_VERSION } from '../../src/db/migrations';
 import {
   initializeStandaloneDatabase,
   resetSqliteConnectionForTesting
@@ -45,7 +46,7 @@ describe('Task 24 — End-to-End SQLite Persistence, Workflows, Restore & Restar
     const driver1 = new NodeSqliteDriver(dbPath);
     await driver1.open();
     const init1 = await initializeStandaloneDatabase({ driver: driver1 });
-    expect(init1.schemaVersion).toBe(2);
+    expect(init1.schemaVersion).toBe(CURRENT_SQLITE_SCHEMA_VERSION);
 
     const custRepo1 = new SqliteCustomerRepository(driver1);
     const siteRepo1 = new SqliteSiteRepository(driver1);
@@ -86,7 +87,7 @@ describe('Task 24 — End-to-End SQLite Persistence, Workflows, Restore & Restar
       location: updatedCustomer.primaryLocation,
       contactNumber: updatedCustomer.contactNumber,
       billNumber: 'INV-410',
-      paymentMode: 'Online',
+      paymentMode: 'GPay',
       billValuePaise: 600000,
       discountPaise: 50000,
       tanks: [
@@ -282,7 +283,7 @@ describe('Task 24 — End-to-End SQLite Persistence, Workflows, Restore & Restar
       location: 'Salem',
       contactNumber: '9842100088',
       billNumber: 'B-502',
-      paymentMode: 'Online',
+      paymentMode: 'Transfer',
       billValuePaise: 400000,
       discountPaise: 0,
       tanks: [{ tankType: 'UG', length: 5, breadth: 5, height: 4 }]

@@ -323,36 +323,36 @@ describe('Task 27B — Daily Accounts & Expense Ledger Exports (Official + Perso
     expect(ledgerSheet).toBeDefined();
     expect(summarySheet).toBeDefined();
 
-    // Expect 9 official + 8 personal = 17 data rows (rows 4..20), subtotals rows 21..23
+    // Expect 9 official + 8 personal = 17 data rows (rows 3..19), subtotals rows 20..22
     expect(summary.officialEntries).toHaveLength(9);
     expect(summary.personalEntries).toHaveLength(8);
     expect(summary.allEntries).toHaveLength(17);
 
     const classifications = new Set<string>();
-    for (let r = 4; r <= 20; r++) {
+    for (let r = 3; r <= 19; r++) {
       classifications.add(String(ledgerSheet.getRow(r).getCell(2).value));
       expect(String(ledgerSheet.getRow(r).getCell(1).value)).not.toBe('2026-11-28');
     }
     expect(classifications).toEqual(new Set(['Official', 'Personal']));
 
-    const offSub = ledgerSheet.getRow(21).getCell(7).value as { formula: string; result: number };
-    const persSub = ledgerSheet.getRow(22).getCell(7).value as { formula: string; result: number };
-    const combTot = ledgerSheet.getRow(23).getCell(7).value as { formula: string; result: number };
-    expect(offSub.formula).toBe('SUMIF(B4:B20, "Official", G4:G20)');
+    const offSub = ledgerSheet.getRow(20).getCell(7).value as { formula: string; result: number };
+    const persSub = ledgerSheet.getRow(21).getCell(7).value as { formula: string; result: number };
+    const combTot = ledgerSheet.getRow(22).getCell(7).value as { formula: string; result: number };
+    expect(offSub.formula).toBe('SUMIF(B3:B19, "Official", G3:G19)');
     expect(offSub.result).toBe(4600.75);
-    expect(persSub.formula).toBe('SUMIF(B4:B20, "Personal", G4:G20)');
+    expect(persSub.formula).toBe('SUMIF(B3:B19, "Personal", G3:G19)');
     expect(persSub.result).toBe(1185);
-    expect(combTot.formula).toBe('G21 + G22');
+    expect(combTot.formula).toBe('G20 + G21');
     expect(combTot.result).toBe(5785.75);
 
-    // Daily Summary sheet row checks (Dec 1, Dec 2, Dec 3 + TOTAL row 7)
-    expect(summarySheet.getRow(4).getCell(1).value).toBe('2026-12-01');
-    expect((summarySheet.getRow(4).getCell(7).value as { result: number }).result).toBe(4035.75);
-    expect(summarySheet.getRow(5).getCell(1).value).toBe('2026-12-02');
-    expect((summarySheet.getRow(5).getCell(7).value as { result: number }).result).toBe(250);
-    expect(summarySheet.getRow(6).getCell(1).value).toBe('2026-12-03');
-    expect((summarySheet.getRow(6).getCell(7).value as { result: number }).result).toBe(1500);
-    expect((summarySheet.getRow(7).getCell(7).value as { formula: string; result: number }).result).toBe(5785.75);
+    // Daily Summary sheet row checks (Dec 1, Dec 2, Dec 3 + TOTAL row 6)
+    expect(summarySheet.getRow(3).getCell(1).value).toBe('2026-12-01');
+    expect((summarySheet.getRow(3).getCell(7).value as { result: number }).result).toBe(4035.75);
+    expect(summarySheet.getRow(4).getCell(1).value).toBe('2026-12-02');
+    expect((summarySheet.getRow(4).getCell(7).value as { result: number }).result).toBe(250);
+    expect(summarySheet.getRow(5).getCell(1).value).toBe('2026-12-03');
+    expect((summarySheet.getRow(5).getCell(7).value as { result: number }).result).toBe(1500);
+    expect((summarySheet.getRow(6).getCell(7).value as { formula: string; result: number }).result).toBe(5785.75);
   });
 
   it('5, 6, 10. Handles Personal-only days, Official-only days, and completely empty categories/ranges cleanly', async () => {
@@ -364,15 +364,15 @@ describe('Task 27B — Daily Accounts & Expense Ledger Exports (Official + Perso
     ];
     const pPdf = await generateDailyLedgerPdfDocument(personalOnly, '2026-08-10', '2026-08-10');
     const pPdfText = extractPdfText(pPdf);
-    expect(pPdfText).toContain('No official expenses recorded');
+    expect(pPdfText).toContain('No records');
     expect(pPdfText).toContain('400.00');
     const pWb = await buildDailyLedgerRangeWorkbook(personalOnly, '2026-08-10', '2026-08-10');
     const pSheet = pWb.getWorksheet('Daily Accounts Ledger')!;
-    const pOffCell = pSheet.getRow(6).getCell(7).value as { formula: string; result?: number };
-    expect(pOffCell.formula).toBe('SUMIF(B4:B5, "Official", G4:G5)');
+    const pOffCell = pSheet.getRow(5).getCell(7).value as { formula: string; result?: number };
+    expect(pOffCell.formula).toBe('SUMIF(B3:B4, "Official", G3:G4)');
     expect(pOffCell.result ?? 0).toBe(0);
+    expect((pSheet.getRow(6).getCell(7).value as { result: number }).result).toBe(400);
     expect((pSheet.getRow(7).getCell(7).value as { result: number }).result).toBe(400);
-    expect((pSheet.getRow(8).getCell(7).value as { result: number }).result).toBe(400);
 
     // Official-only day
     const officialOnly = [
@@ -382,24 +382,24 @@ describe('Task 27B — Daily Accounts & Expense Ledger Exports (Official + Perso
     ];
     const oPdf = await generateDailyLedgerPdfDocument(officialOnly, '2026-08-11', '2026-08-11');
     const oPdfText = extractPdfText(oPdf);
-    expect(oPdfText).toContain('No personal expenses recorded');
+    expect(oPdfText).toContain('No records');
     expect(oPdfText).toContain('1,450.00');
     const oWb = await buildDailyLedgerRangeWorkbook(officialOnly, '2026-08-11', '2026-08-11');
     const oSheet = oWb.getWorksheet('Daily Accounts Ledger')!;
-    expect((oSheet.getRow(6).getCell(7).value as { result: number }).result).toBe(1450);
-    const oPersCell = oSheet.getRow(7).getCell(7).value as { formula: string; result?: number };
-    expect(oPersCell.formula).toBe('SUMIF(B4:B5, "Personal", G4:G5)');
+    expect((oSheet.getRow(5).getCell(7).value as { result: number }).result).toBe(1450);
+    const oPersCell = oSheet.getRow(6).getCell(7).value as { formula: string; result?: number };
+    expect(oPersCell.formula).toBe('SUMIF(B3:B4, "Personal", G3:G4)');
     expect(oPersCell.result ?? 0).toBe(0);
-    expect((oSheet.getRow(8).getCell(7).value as { result: number }).result).toBe(1450);
+    expect((oSheet.getRow(7).getCell(7).value as { result: number }).result).toBe(1450);
 
     // Completely empty range
     const emptyPdf = await generateDailyLedgerPdfDocument([], '2026-08-12', '2026-08-12');
     expect(emptyPdf.getNumberOfPages()).toBe(1);
     const emptyWb = await buildDailyLedgerRangeWorkbook([], '2026-08-12', '2026-08-12');
     const emptySheet = emptyWb.getWorksheet('Daily Accounts Ledger')!;
+    expect(emptySheet.getRow(4).getCell(7).value).toBe(0);
     expect(emptySheet.getRow(5).getCell(7).value).toBe(0);
     expect(emptySheet.getRow(6).getCell(7).value).toBe(0);
-    expect(emptySheet.getRow(7).getCell(7).value).toBe(0);
   });
 
   it('8. Deduplicates same-day accounts (latest revision wins) and excludes soft-deleted days', () => {
@@ -466,7 +466,7 @@ describe('Task 27B — Daily Accounts & Expense Ledger Exports (Official + Perso
     expect(pdfRes.fileName).toBe('VWS_Daily_Accounts_Ledger_2026-12-03_to_2026-12-03_(1).pdf');
   });
 
-  it('Wires AccountsScreen DateRangeExportBar directly to SQLite range records and exports both Official & Personal', async () => {
+  it('Removes Daily Ledger Export UI controls from AccountsScreen while preserving underlying SQLite export services for Download Center and Reports', async () => {
     await seedRealSqliteMultiDayLedger();
     const yearAccounts = await accountsRepo.listDailyAccountsForYear(2026);
     vi.mocked(Capacitor.isNativePlatform).mockReturnValue(true);
@@ -484,9 +484,20 @@ describe('Task 27B — Daily Accounts & Expense Ledger Exports (Official + Perso
       />
     );
 
-    expect(screen.getByText(/Daily Ledger Date-Range Export \(Official & Personal\)/i)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /Export as PDF/i }));
+    expect(screen.queryByText(/Daily Ledger Export/i)).toBeNull();
+    expect(screen.queryByRole('button', { name: /Export as PDF/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Export as Excel/i })).toBeNull();
 
+    // Verify Consolidated view also contains zero Daily Ledger export controls
+    fireEvent.click(screen.getByRole('button', { name: /Consolidated/i }));
+    expect(screen.queryByText(/Daily Ledger Export/i)).toBeNull();
+    expect(screen.queryByRole('button', { name: /Export as PDF/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Export as Excel/i })).toBeNull();
+
+    // Verify underlying SQLite range export service still works cleanly for callers (Reports / Download Center)
+    const rangeAccounts = await accountsRepo.listDailyAccountsInRange('2026-01-01', '2026-12-31');
+    const res = await downloadDailyLedgerRangePdf(rangeAccounts, '2026-01-01', '2026-12-31', DEFAULT_BUSINESS_BRANDING);
+    expect(res.success).toBe(true);
     await waitFor(() => {
       expect(Filesystem.writeFile).toHaveBeenCalledWith(
         expect.objectContaining({

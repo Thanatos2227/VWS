@@ -76,10 +76,6 @@ export const ServiceReminderPopup: React.FC<ServiceReminderPopupProps> = ({
         </div>
 
         <div className="flex-1 overflow-y-auto p-3.5 sm:p-4 space-y-2.5">
-          <p className="text-[11px] text-slate-600 leading-snug">
-            Dismissing this popup keeps the reminder(s) available in the notification bell throughout the entire anniversary month.
-          </p>
-
           {reminders.map((item) => (
             <button
               key={item.reminderId}

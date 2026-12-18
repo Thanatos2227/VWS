@@ -175,6 +175,16 @@ export function buildDailyLedgerExportSummary(
     };
 
     if (off) {
+      if (Array.isArray(off.customEntries)) {
+        for (const item of off.customEntries) {
+          const catName = String(item?.categoryName || '').trim() || 'Official Expense';
+          pushOfficialEntry(
+            catName,
+            `${catName}${offNote ? ` (${offNote})` : ''}`,
+            toSafePaise(item?.amountPaise)
+          );
+        }
+      }
       pushOfficialEntry(
         'Refreshment',
         `Official refreshment & tea${offNote ? ` (${offNote})` : ''}`,
@@ -274,6 +284,16 @@ export function buildDailyLedgerExportSummary(
     };
 
     if (pers) {
+      if (Array.isArray(pers.customEntries)) {
+        for (const item of pers.customEntries) {
+          const catName = String(item?.categoryName || '').trim() || 'Personal Expense';
+          pushPersonalEntry(
+            catName,
+            `${catName}${persNote ? ` (${persNote})` : ''}`,
+            toSafePaise(item?.amountPaise)
+          );
+        }
+      }
       pushPersonalEntry(
         'Transport',
         `Personal transport${persNote ? ` (${persNote})` : ''}`,

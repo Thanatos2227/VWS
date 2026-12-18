@@ -1,12 +1,18 @@
 import { getActiveSqliteDriver } from '../../db/sqliteConnection';
 import { SqliteDatabaseError, type SqliteDriver, type SqliteTransactionContext } from '../../db/types';
-import type { CustomerRecord } from '../../types/database';
+import type { CustomerPrefix, CustomerRecord } from '../../types/database';
+import {
+  formatCustomerDisplayName,
+  normalizeCustomerPrefix,
+  stripLeadingCustomerPrefix
+} from '../../utils/customerPrefix';
 import type { CustomerRepository } from '../interfaces';
 import { formatOfflineCustomerId } from './sqliteSiteRepository';
 
 interface CustomerRow {
   customer_id: string;
   sequence_number: number;
+  customer_prefix?: string | null;
   customer_name: string;
   primary_location: string;
   contact_number: string;
@@ -21,6 +27,7 @@ function mapCustomerRow(row: CustomerRow): CustomerRecord {
   return {
     customerId: row.customer_id,
     sequenceNumber: row.sequence_number,
+    customerPrefix: normalizeCustomerPrefix(row.customer_prefix),
     customerName: row.customer_name,
     primaryLocation: row.primary_location,
     contactNumber: row.contact_number,
@@ -34,17 +41,21 @@ function mapCustomerRow(row: CustomerRow): CustomerRecord {
 }
 
 function validateCustomerInput(input: {
+  customerPrefix?: CustomerPrefix;
   customerName: string;
   primaryLocation: string;
   contactNumber: string;
 }): {
+  customerPrefix: CustomerPrefix;
   customerName: string;
   primaryLocation: string;
   contactNumber: string;
   normalizedPhone: string;
   normalizedName: string;
 } {
-  const customerName = String(input.customerName || '').trim();
+  const customerPrefix = normalizeCustomerPrefix(input.customerPrefix);
+  const rawName = String(input.customerName || '').trim();
+  const customerName = customerPrefix ? stripLeadingCustomerPrefix(rawName, customerPrefix) : rawName;
   const primaryLocation = String(input.primaryLocation || '').trim();
   const contactNumber = String(input.contactNumber || '').trim();
   const normalizedPhone = contactNumber.replace(/\D+/g, '');
@@ -63,7 +74,7 @@ function validateCustomerInput(input: {
     );
   }
 
-  return { customerName, primaryLocation, contactNumber, normalizedPhone, normalizedName };
+  return { customerPrefix, customerName, primaryLocation, contactNumber, normalizedPhone, normalizedName };
 }
 
 async function assertNoDuplicateCustomer(
@@ -104,6 +115,7 @@ export class SqliteCustomerRepository implements CustomerRepository {
   }
 
   async createCustomer(input: {
+    customerPrefix?: CustomerPrefix;
     customerName: string;
     primaryLocation: string;
     contactNumber: string;
@@ -134,12 +146,13 @@ export class SqliteCustomerRepository implements CustomerRepository {
       const customerId = formatOfflineCustomerId(nextSeq);
       await tx.run(
         `INSERT INTO customers (
-          customer_id, sequence_number, customer_name, primary_location, contact_number,
+          customer_id, sequence_number, customer_prefix, customer_name, primary_location, contact_number,
           normalized_phone, normalized_name, is_deleted, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?);`,
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?);`,
         [
           customerId,
           nextSeq,
+          clean.customerPrefix,
           clean.customerName,
           clean.primaryLocation,
           clean.contactNumber,
@@ -157,6 +170,7 @@ export class SqliteCustomerRepository implements CustomerRepository {
 
   async updateCustomer(input: {
     customerId: string;
+    customerPrefix?: CustomerPrefix;
     customerName: string;
     primaryLocation: string;
     contactNumber: string;
@@ -182,10 +196,11 @@ export class SqliteCustomerRepository implements CustomerRepository {
 
       await tx.run(
         `UPDATE customers SET
-          customer_name = ?, primary_location = ?, contact_number = ?,
+          customer_prefix = ?, customer_name = ?, primary_location = ?, contact_number = ?,
           normalized_phone = ?, normalized_name = ?, updated_at = ?
          WHERE customer_id = ?;`,
         [
+          clean.customerPrefix,
           clean.customerName,
           clean.primaryLocation,
           clean.contactNumber,
@@ -225,6 +240,7 @@ export class SqliteCustomerRepository implements CustomerRepository {
     return all.filter(
       (c) =>
         c.customerId.toLowerCase().includes(q) ||
+        formatCustomerDisplayName(c.customerName, c.customerPrefix).toLowerCase().includes(q) ||
         c.customerName.toLowerCase().includes(q) ||
         c.primaryLocation.toLowerCase().includes(q) ||
         c.contactNumber.toLowerCase().includes(q)

@@ -75,9 +75,9 @@ describe('Task 21 & 23A Audit — Financial Precision, Canonicalization, SHA-256
       });
       const sheet = wb.getWorksheet('2026 - Site Details')!;
       const totalRow = sheet.getRow(13);
-      const cellM = totalRow.getCell(13).value as { result: number };
-      expect(cellM.result).toBe(100.1);
-      expect(Object.is(cellM.result, 100.1)).toBe(true);
+      const cellL = totalRow.getCell(12).value as { result: number };
+      expect(cellL.result).toBe(100.1);
+      expect(Object.is(cellL.result, 100.1)).toBe(true);
     });
   });
 

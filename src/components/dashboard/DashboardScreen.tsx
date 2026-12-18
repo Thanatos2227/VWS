@@ -1,14 +1,37 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   BusinessBrandingConfig,
+  CustomerRecord,
   DailyAccountsRecord,
+  InvoicePaymentRecord,
   InvoiceRecord,
+  NextDueReminderStateRecord,
   SiteRecord
 } from '../../types/database';
+import { formatCustomerDisplayName, normalizeCustomerPrefix } from '../../utils/customerPrefix';
+import { buildNextDueTrackingData, NEXT_DUE_SOON_WINDOW_DAYS, type NextDueEntry } from '../../utils/nextDue';
+import {
+  buildOutstandingPaymentDues,
+  buildSelectedDateActivity,
+  type PaymentRecordInput
+} from '../../utils/dashboardAnalytics';
+import { NextDuePanel } from './NextDuePanel';
+import { PendingDuesScreen } from './PendingDuesScreen';
+import { InvoicePreviewModal } from '../billing/InvoicePreviewModal';
+import { WhatsAppBillShareModal } from '../billing/WhatsAppBillShareModal';
+import { applyBrandingToInvoice, resolveInvoiceForSite } from '../../services/invoiceService';
 import { DEFAULT_BUSINESS_BRANDING } from '../../services/brandingService';
-import { FinancialReportPdfModal } from './FinancialReportPdfModal';
+import type { CreateInvoicePaymentInput } from '../../repositories/interfaces';
 import { toRupees, formatIndianRupees } from '../../utils/money';
-import { getKolkataDateString } from '../../utils/kolkataDate';
+import { getPaymentModeBadgeClass } from '../../constants/app';
+import {
+  canStepDateForward,
+  formatIsoDateToDisplayDDMMYYYY,
+  getKolkataDateString,
+  getLocalCalendarDateString,
+  shiftIsoDateByDays
+} from '../../utils/kolkataDate';
+import { DateMonthArrowNavigator } from '../common/DateMonthArrowNavigator';
 import type { ActiveTab } from '../layout/AppLayout';
 import {
   Building2,
@@ -17,17 +40,17 @@ import {
   TrendingDown,
   Scale,
   Plus,
-  Download,
-  CheckCircle2,
   Layers,
-<<<<<<< HEAD
   Calendar,
-  FileSpreadsheet,
-  Users,
-  Receipt
-=======
-  MapPin
->>>>>>> origin/master
+  CalendarClock,
+  ChevronLeft,
+  ChevronRight,
+  BellRing,
+  CreditCard,
+  Phone,
+  ExternalLink,
+  Eye,
+  MessageCircle
 } from 'lucide-react';
 
 export interface DashboardFinancialSummary {
@@ -154,14 +177,25 @@ interface DashboardScreenProps {
   selectedYear: number;
   sites: SiteRecord[];
   allSites?: SiteRecord[];
+  deletedSites?: SiteRecord[];
   accounts: DailyAccountsRecord[];
   invoices?: InvoiceRecord[];
-  customerCount?: number;
+  payments?: PaymentRecordInput[];
+  paymentHistory?: InvoicePaymentRecord[];
+  customers?: CustomerRecord[];
   branding?: BusinessBrandingConfig;
+  customerCount?: number;
+  nextDueReminderStates?: Record<string, Partial<NextDueReminderStateRecord>>;
+  referenceDateIso?: string;
+  initialDashboardTab?: 'overview' | 'next-due';
+  onToggleNextDueReminderSent?: (entry: NextDueEntry) => void;
+  onOpenPendingDues?: () => void;
+  onRecordPayment?: (input: CreateInvoicePaymentInput & { siteId?: string }) => Promise<void>;
+  onOpenSiteRecord?: (siteId: string, siteYear: number) => void;
+  onOpenCustomerProfile?: (customerId: string) => void;
   onFetchAccountsForRange?: (startDate: string, endDate: string) => Promise<DailyAccountsRecord[]>;
   onOpenNewSiteModal: () => void;
   onOpenAccountsEntry: (date?: string) => void;
-  onDownloadExcel: () => void;
   onNavigateToTab: (tab: ActiveTab) => void;
 }
 
@@ -169,157 +203,377 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
   selectedYear,
   sites,
   allSites,
+  deletedSites = [],
   accounts,
   invoices = [],
-  customerCount,
-  branding = DEFAULT_BUSINESS_BRANDING,
+  payments = [],
+  paymentHistory = [],
+  customers = [],
+  branding,
+  nextDueReminderStates = {},
+  referenceDateIso,
+  initialDashboardTab = 'overview',
+  onToggleNextDueReminderSent,
+  onOpenPendingDues,
+  onRecordPayment,
+  onOpenSiteRecord,
+  onOpenCustomerProfile,
   onFetchAccountsForRange,
   onOpenNewSiteModal,
   onOpenAccountsEntry,
-  onDownloadExcel,
   onNavigateToTab
 }) => {
-  const [isPdfModalOpen, setIsPdfModalOpen] = useState(false);
-  const [filterMode, setFilterMode] = useState<'year' | 'month' | 'day'>('year');
-  const todayIst = getKolkataDateString();
-  const currentMonthIst = todayIst.slice(0, 7);
-  const [selectedMonth, setSelectedMonth] = useState<string>(`${selectedYear}-${todayIst.slice(5, 7)}`);
+  const [dashboardTab, setDashboardTab] = useState<'overview' | 'next-due'>(initialDashboardTab);
+  const [isPendingDuesModalOpen, setIsPendingDuesModalOpen] = useState<boolean>(false);
+  const [pendingModalCollectKey, setPendingModalCollectKey] = useState<string | null>(null);
+  const [viewingRecentInvoiceId, setViewingRecentInvoiceId] = useState<string | null>(null);
+  const [sharingWhatsAppInvoiceId, setSharingWhatsAppInvoiceId] = useState<string | null>(null);
+  const todayIst = referenceDateIso || getKolkataDateString();
+  const todayLocalIso = referenceDateIso || getLocalCalendarDateString();
   const [selectedDay, setSelectedDay] = useState<string>(todayIst);
+  const [selectedMonth, setSelectedMonth] = useState<string>(() => {
+    const candidate = `${selectedYear}-${todayIst.slice(5, 7)}`;
+    const maxMonth = todayIst.slice(0, 7);
+    return candidate > maxMonth ? maxMonth : candidate;
+  });
+  const [recentSiteScope, setRecentSiteScope] = useState<'all' | 'month' | 'day'>('all');
+  const [crossYearAccounts, setCrossYearAccounts] = useState<DailyAccountsRecord[]>([]);
 
-  const filteredSites = useMemo(() => {
-    if (filterMode === 'month') {
-      return sites.filter((s) => s.workDate.startsWith(selectedMonth));
+  useEffect(() => {
+    if (!onFetchAccountsForRange) return;
+    const targetYear = Number(selectedDay.slice(0, 4));
+    if (Number.isInteger(targetYear) && targetYear !== selectedYear) {
+      let active = true;
+      onFetchAccountsForRange(selectedDay, selectedDay)
+        .then((rows) => {
+          if (active && Array.isArray(rows)) {
+            setCrossYearAccounts((prev) => {
+              const map = new Map<string, DailyAccountsRecord>();
+              for (const r of prev) map.set(r.entryDate, r);
+              for (const r of rows) map.set(r.entryDate, r);
+              return Array.from(map.values());
+            });
+          }
+        })
+        .catch(() => {
+          // Non-fatal fallback
+        });
+      return () => {
+        active = false;
+      };
     }
-    if (filterMode === 'day') {
-      return sites.filter((s) => s.workDate === selectedDay);
-    }
-    return sites;
-  }, [sites, filterMode, selectedMonth, selectedDay]);
+  }, [selectedDay, selectedYear, onFetchAccountsForRange]);
 
-  const filteredAccounts = useMemo(() => {
-    if (filterMode === 'month') {
-      return accounts.filter((a) => a.entryDate.startsWith(selectedMonth));
+  const combinedAccounts = useMemo(() => {
+    const map = new Map<string, DailyAccountsRecord>();
+    for (const a of crossYearAccounts) {
+      if (a && !a.isDeleted) map.set(a.entryDate, a);
     }
-    if (filterMode === 'day') {
-      return accounts.filter((a) => a.entryDate === selectedDay);
+    for (const a of accounts) {
+      if (a && !a.isDeleted) map.set(a.entryDate, a);
     }
-    return accounts;
-  }, [accounts, filterMode, selectedMonth, selectedDay]);
+    return Array.from(map.values());
+  }, [accounts, crossYearAccounts]);
 
-  const summary = calculateDashboardFinancialSummary(filteredSites, filteredAccounts);
+  const updateSharedDate = (nextIsoDate: string) => {
+    setSelectedDay(nextIsoDate);
+    setSelectedMonth(nextIsoDate.slice(0, 7));
+  };
+
+  const stepSharedDate = (deltaDays: number) => {
+    const nextDate = shiftIsoDateByDays(selectedDay, deltaDays, { maxDate: todayIst });
+    updateSharedDate(nextDate);
+  };
+
+  const canStepSharedNextDate = canStepDateForward(selectedDay, todayIst);
+
+  const effectiveSitePool = useMemo(
+    () => (allSites && allSites.length > 0 ? allSites : sites),
+    [allSites, sites]
+  );
+
+  const filteredSites = useMemo(
+    () => effectiveSitePool.filter((s) => s.workDate === selectedDay),
+    [effectiveSitePool, selectedDay]
+  );
+
+  const filteredAccounts = useMemo(
+    () => combinedAccounts.filter((a) => a.entryDate === selectedDay),
+    [combinedAccounts, selectedDay]
+  );
+
+  const yearSummary = calculateDashboardFinancialSummary(sites, accounts);
   const {
     incomeRupees,
     expenseRupees,
     balanceRupees,
-    officialExpensePaise,
-    personalExpensePaise,
-    grossBillingPaise,
-    discountTotalPaise,
-    totalTanksServiced,
-    activeSites,
-    activeAccounts
-  } = summary;
+    activeSites: yearActiveSites
+  } = yearSummary;
 
-  const currentMonthSummary = useMemo(() => {
-    const monthSites = (allSites || sites).filter((s) => s.workDate.startsWith(currentMonthIst));
-    const monthAccounts = accounts.filter((a) => a.entryDate.startsWith(currentMonthIst));
-    return calculateDashboardFinancialSummary(monthSites, monthAccounts);
-  }, [allSites, sites, accounts, currentMonthIst]);
+  const filterSummary = calculateDashboardFinancialSummary(filteredSites, filteredAccounts);
+  const {
+    incomeRupees: filteredIncomeRupees,
+    officialExpensePaise: filteredOfficialExpensePaise,
+    personalExpensePaise: filteredPersonalExpensePaise,
+    activeSites: filteredActiveSites
+  } = filterSummary;
 
-  const unbilledCount = useMemo(() => {
-    const invoicedIds = new Set(invoices.filter((i) => !i.isDeleted).map((i) => i.stableSiteId));
-    return activeSites.filter((s) => !invoicedIds.has(s.originalRecordId || s.id)).length;
-  }, [activeSites, invoices]);
+  const selectedDateActivity = useMemo(
+    () =>
+      buildSelectedDateActivity({
+        selectedDate: selectedDay,
+        sites: effectiveSitePool,
+        accounts: combinedAccounts
+      }),
+    [selectedDay, effectiveSitePool, combinedAccounts]
+  );
+
+  const pendingDuesSummary = useMemo(
+    () =>
+      buildOutstandingPaymentDues({
+        sites: effectiveSitePool,
+        deletedSites,
+        invoices,
+        customers,
+        payments
+      }),
+    [effectiveSitePool, deletedSites, invoices, customers, payments]
+  );
+
+  const allActiveSitesPool = useMemo(() => {
+    return calculateDashboardFinancialSummary(effectiveSitePool, []).activeSites;
+  }, [effectiveSitePool]);
+
+  const nextDueSummary = useMemo(
+    () =>
+      buildNextDueTrackingData({
+        sites: effectiveSitePool,
+        customers,
+        reminderStates: nextDueReminderStates,
+        referenceDateIso: todayLocalIso,
+        dueSoonWindowDays: NEXT_DUE_SOON_WINDOW_DAYS
+      }),
+    [effectiveSitePool, customers, nextDueReminderStates, todayLocalIso]
+  );
+
+  // Dashboard Next Due indicator displays Overdue & upcoming reminders due within the next 15 days only
+  const nearDueEntries = useMemo(
+    () => nextDueSummary.entries.filter((entry) => entry.daysUntilDue <= NEXT_DUE_SOON_WINDOW_DAYS),
+    [nextDueSummary.entries]
+  );
+
+  const customerPrefixById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const c of customers) {
+      if (c && c.customerId && !c.isDeleted) {
+        const p = normalizeCustomerPrefix(c.customerPrefix);
+        if (p) map.set(c.customerId, p);
+      }
+    }
+    return map;
+  }, [customers]);
+
+  const invoicePrefixBySiteId = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const inv of invoices) {
+      if (!inv || inv.isDeleted) continue;
+      const p = normalizeCustomerPrefix(inv.customerPrefix);
+      if (p) {
+        map.set(inv.siteId, p);
+        if (inv.stableSiteId) map.set(inv.stableSiteId, p);
+      }
+    }
+    return map;
+  }, [invoices]);
+
+  const resolveSiteCustomerPrefix = useMemo(() => {
+    return (site: SiteRecord) =>
+      normalizeCustomerPrefix(site.customerPrefix) ||
+      (site.customerId ? normalizeCustomerPrefix(customerPrefixById.get(site.customerId)) : '') ||
+      normalizeCustomerPrefix(
+        invoicePrefixBySiteId.get(site.originalRecordId || site.id) || invoicePrefixBySiteId.get(site.id)
+      );
+  }, [customerPrefixById, invoicePrefixBySiteId]);
+
+  const recentDisplayedSites = useMemo(() => {
+    if (recentSiteScope === 'month') {
+      return allActiveSitesPool.filter((s) => s.workDate.startsWith(selectedMonth));
+    }
+    if (recentSiteScope === 'day') {
+      return allActiveSitesPool.filter((s) => s.workDate === selectedDay);
+    }
+    return yearActiveSites.slice(0, 5);
+  }, [recentSiteScope, selectedMonth, selectedDay, allActiveSitesPool, yearActiveSites]);
+
+  const resolveInvoiceCustomerPrefix = useMemo(() => {
+    return (inv: InvoiceRecord): InvoiceRecord => {
+      const own = normalizeCustomerPrefix(inv.customerPrefix);
+      const custP = inv.customerId ? normalizeCustomerPrefix(customerPrefixById.get(inv.customerId)) : '';
+      const siteMatch = effectiveSitePool.find(
+        (s) => s.id === inv.siteId || s.originalRecordId === inv.stableSiteId
+      );
+      const siteP = siteMatch ? normalizeCustomerPrefix(siteMatch.customerPrefix) : '';
+      const resolved = own || siteP || custP;
+      if (!resolved || resolved === own) {
+        return own === (inv.customerPrefix || '') ? inv : { ...inv, customerPrefix: own };
+      }
+      return { ...inv, customerPrefix: resolved };
+    };
+  }, [customerPrefixById, effectiveSitePool]);
+
+  const activeRecentViewInvoice = useMemo(
+    () => {
+      const found = viewingRecentInvoiceId
+        ? invoices.find((inv) => !inv.isDeleted && inv.invoiceId === viewingRecentInvoiceId) || null
+        : null;
+      return found ? resolveInvoiceCustomerPrefix(found) : null;
+    },
+    [invoices, viewingRecentInvoiceId, resolveInvoiceCustomerPrefix]
+  );
+
+  const activeWhatsAppShareInvoice = useMemo(
+    () => {
+      const found = sharingWhatsAppInvoiceId
+        ? invoices.find((inv) => !inv.isDeleted && inv.invoiceId === sharingWhatsAppInvoiceId) || null
+        : null;
+      return found ? resolveInvoiceCustomerPrefix(found) : null;
+    },
+    [invoices, sharingWhatsAppInvoiceId, resolveInvoiceCustomerPrefix]
+  );
 
   return (
-<<<<<<< HEAD
     <div className="space-y-3.5 sm:space-y-5 min-w-0">
       <div className="bg-gradient-to-r from-sky-700 via-sky-600 to-cyan-600 rounded-2xl sm:rounded-3xl p-3.5 sm:p-5 lg:p-6 text-white shadow-lg shadow-sky-700/15 flex flex-col lg:flex-row items-start lg:items-center justify-between gap-3 sm:gap-4">
         <div className="min-w-0 w-full lg:w-auto">
           <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 mb-1">
             <span className="px-2 py-0.5 rounded-full text-[11px] sm:text-xs font-bold bg-white/20 text-white backdrop-blur whitespace-nowrap">
-=======
-    <div className="min-w-0 space-y-4 sm:space-y-5">
-      
-      <div className="bg-gradient-to-r from-sky-700 via-sky-600 to-cyan-600 rounded-2xl sm:rounded-3xl p-4 sm:p-6 text-white shadow-xl shadow-sky-700/15 flex flex-col xl:flex-row items-start xl:items-center justify-between gap-4">
-        <div>
-          <div className="flex flex-wrap items-center gap-2 mb-1">
-            <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-white/20 text-white backdrop-blur">
->>>>>>> origin/master
               Calendar Year {selectedYear}
             </span>
-            <span className="text-[11px] sm:text-xs text-sky-100 flex items-center gap-1 whitespace-nowrap">
-              <CheckCircle2 className="w-3.5 h-3.5 text-cyan-200 shrink-0" />
-              <span>Real-time Active Ledger</span>
-            </span>
           </div>
-<<<<<<< HEAD
           <h1 className="text-lg sm:text-2xl lg:text-3xl font-black tracking-tight leading-tight">
-=======
-          <h1 className="text-2xl sm:text-3xl font-black tracking-tight leading-tight">
->>>>>>> origin/master
-            VWS Operations Cockpit
+            Dashboard
           </h1>
-          <p className="text-[11px] sm:text-sm text-sky-100 mt-0.5 sm:mt-1 max-w-xl leading-snug">
-            Live overview of water tank cleaning operations, customer billing, and operating expenditures.
-          </p>
         </div>
 
-<<<<<<< HEAD
         <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 w-full lg:w-auto shrink-0">
-=======
-        <div className="grid w-full grid-cols-2 gap-2 xl:flex xl:w-auto">
->>>>>>> origin/master
           <button
             type="button"
             onClick={onOpenNewSiteModal}
-<<<<<<< HEAD
             className="flex-1 lg:flex-none min-w-0 px-3 sm:px-4 py-2 sm:py-2.5 bg-white text-sky-800 hover:bg-sky-50 active:bg-sky-100 font-bold rounded-xl text-xs sm:text-sm shadow-sm transition-all flex items-center justify-center gap-1 whitespace-nowrap"
           >
             <Plus className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
             <span className="truncate">New Site Entry</span>
-=======
-            aria-label="+ New Site Entry"
-            className="min-w-0 xl:flex-none px-3 sm:px-4 py-2.5 bg-white text-sky-800 hover:bg-sky-50 active:bg-sky-100 font-bold rounded-xl text-xs sm:text-sm shadow-md transition-all flex items-center justify-center gap-1.5 leading-tight"
-          >
-            <Plus className="w-4 h-4 shrink-0" />
-            <span>New Site Entry</span>
->>>>>>> origin/master
           </button>
           <button
             type="button"
             onClick={() => onOpenAccountsEntry()}
-<<<<<<< HEAD
             className="flex-1 lg:flex-none min-w-0 px-3 sm:px-4 py-2 sm:py-2.5 bg-sky-900/60 hover:bg-sky-900/80 active:bg-sky-950 font-bold rounded-xl text-xs sm:text-sm border border-white/20 transition-all flex items-center justify-center gap-1 whitespace-nowrap"
           >
             <Wallet className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
             <span className="truncate">Daily Expense</span>
-=======
-            className="min-w-0 xl:flex-none px-3 sm:px-4 py-2.5 bg-sky-900/60 hover:bg-sky-900/80 active:bg-sky-950 font-bold rounded-xl text-xs sm:text-sm border border-white/20 transition-all flex items-center justify-center gap-1.5 leading-tight"
-          >
-            <Wallet className="w-4 h-4 shrink-0" />
-            <span>Daily Expense</span>
->>>>>>> origin/master
           </button>
           <button
             type="button"
-            onClick={onDownloadExcel}
-<<<<<<< HEAD
-            aria-label="Download Excel Workbook"
-            title="Download Excel Workbook"
-            className="shrink-0 p-2 sm:p-2.5 bg-white/10 hover:bg-white/20 active:bg-white/30 rounded-xl transition-colors border border-white/20 flex items-center justify-center"
-=======
-            className="col-span-2 justify-self-end p-2.5 bg-white/10 hover:bg-white/20 rounded-xl transition-colors border border-white/20 xl:col-span-1 xl:justify-self-auto"
-            title="Download Excel Workbook"
-            aria-label="Download Excel Workbook"
->>>>>>> origin/master
+            data-testid="dashboard-pending-payments-button"
+            onClick={() => {
+              if (onOpenPendingDues) {
+                onOpenPendingDues();
+              } else {
+                setPendingModalCollectKey(null);
+                setIsPendingDuesModalOpen(true);
+              }
+            }}
+            aria-label="Open Pending Payment Details"
+            title="Pending Payments"
+            className="shrink-0 px-2.5 py-1.5 sm:px-3 sm:py-2 bg-amber-500/95 hover:bg-amber-500 active:bg-amber-600 text-white rounded-xl transition-colors border border-amber-300/60 shadow-xs inline-flex items-center gap-1.5 text-left"
           >
-            <Download className="w-4 h-4 text-white" />
+            <CreditCard className="w-4 h-4 shrink-0" />
+            <div className="leading-tight">
+              <div
+                data-testid="dashboard-pending-payments-total"
+                className="text-[11px] sm:text-xs font-black tabular-nums whitespace-nowrap"
+              >
+                {formatIndianRupees(pendingDuesSummary.totalOutstandingRupees)}
+              </div>
+              <div
+                data-testid="dashboard-pending-payments-site-count"
+                className="text-[10px] font-bold text-amber-50 whitespace-nowrap"
+              >
+                {pendingDuesSummary.items.length} {pendingDuesSummary.items.length === 1 ? 'Site' : 'Sites'} Pending
+              </div>
+            </div>
+          </button>
+          <button
+            type="button"
+            data-testid="dashboard-reminders-button"
+            onClick={() => onNavigateToTab('reminders')}
+            aria-label="Open Reminders"
+            title="Reminders"
+            className="shrink-0 p-2 sm:p-2.5 bg-white/15 hover:bg-white/25 active:bg-white/30 rounded-xl transition-colors border border-white/25 flex items-center justify-center"
+          >
+            <BellRing className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
           </button>
         </div>
       </div>
 
-<<<<<<< HEAD
+      <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-1.5 flex items-center gap-1.5">
+        <button
+          type="button"
+          data-testid="dashboard-tab-overview"
+          onClick={() => setDashboardTab('overview')}
+          className={`flex-1 py-2 px-3 rounded-xl text-xs sm:text-sm font-bold transition-colors ${
+            dashboardTab === 'overview'
+              ? 'bg-sky-600 text-white shadow-2xs'
+              : 'text-slate-600 hover:bg-slate-100'
+          }`}
+        >
+          Dashboard Overview
+        </button>
+        <button
+          type="button"
+          data-testid="dashboard-tab-next-due"
+          onClick={() => setDashboardTab('next-due')}
+          className={`flex-1 py-2 px-3 rounded-xl text-xs sm:text-sm font-bold transition-colors inline-flex items-center justify-center gap-1.5 ${
+            dashboardTab === 'next-due'
+              ? 'bg-sky-600 text-white shadow-2xs'
+              : 'text-slate-600 hover:bg-slate-100'
+          }`}
+        >
+          <CalendarClock className="w-4 h-4 shrink-0" />
+          <span>Next Due</span>
+          <span
+            className={`px-1.5 py-0.5 rounded-full text-[10px] font-black tabular-nums ${
+              dashboardTab === 'next-due'
+                ? 'bg-white/20 text-white'
+                : 'bg-sky-100 text-sky-800'
+            }`}
+          >
+            {nearDueEntries.filter((e) => !e.isOverdue).length}
+          </span>
+          {nextDueSummary.overdueCount > 0 && (
+            <span
+              className={`px-1.5 py-0.5 rounded-full text-[10px] font-black tabular-nums ${
+                dashboardTab === 'next-due'
+                  ? 'bg-red-500 text-white'
+                  : 'bg-red-100 text-red-700'
+              }`}
+            >
+              {nextDueSummary.overdueCount} Overdue
+            </span>
+          )}
+        </button>
+      </div>
+
+      {dashboardTab === 'next-due' ? (
+        <NextDuePanel
+          summary={nextDueSummary}
+          branding={branding}
+          onOpenSiteRecord={onOpenSiteRecord}
+          onOpenCustomerProfile={onOpenCustomerProfile}
+          onToggleReminderSent={onToggleNextDueReminderSent}
+        />
+      ) : (
+      <>
       <div className="space-y-2">
         <div className="flex items-center justify-between gap-2 px-0.5">
           <div className="min-w-0">
@@ -327,503 +581,642 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
               Financial Summary
             </h2>
           </div>
-          <button
-            type="button"
-            onClick={() => setIsPdfModalOpen(true)}
-            aria-label="Download Financial Summary PDF"
-            className="px-3 py-1.5 sm:px-3.5 sm:py-2 bg-sky-600 hover:bg-sky-700 active:bg-sky-800 text-white text-xs font-bold rounded-xl shadow-xs transition-colors inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap"
-          >
-            <Download className="w-3.5 h-3.5 shrink-0" />
-            <span>Download PDF</span>
-          </button>
         </div>
 
         <section
           aria-label="Financial Summary"
           data-testid="dashboard-financial-summary"
           style={{ fontFamily: "'Calibri', 'Carlito', 'Segoe UI', Arial, sans-serif" }}
-          className="grid grid-cols-1 min-[520px]:grid-cols-3 gap-2.5 sm:gap-4"
+          className="grid grid-cols-3 gap-1.5 sm:gap-4"
         >
-        <div
-          data-testid="summary-card-income"
-          className="bg-emerald-50/70 p-3 sm:p-4 lg:p-5 rounded-2xl border border-emerald-200 shadow-sm min-w-0 flex items-center justify-between min-[520px]:block gap-3"
-        >
-          <div className="flex items-center justify-between gap-2 min-[520px]:mb-2 min-w-0">
-            <div className="flex items-center gap-2 min-w-0">
-              <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
-                <TrendingUp className="w-4 h-4" />
-              </div>
-              <div className="min-w-0">
-                <div className="text-xs sm:text-sm font-bold text-emerald-900 truncate">
-                  Income
+          {[
+            {
+              testId: 'summary-card-income',
+              label: 'Income',
+              value: formatIndianRupees(incomeRupees),
+              Icon: TrendingUp,
+              cardClass: 'bg-emerald-50 border-emerald-200',
+              iconClass: 'bg-emerald-100 text-emerald-700',
+              labelClass: 'text-emerald-950',
+              valueClass: 'text-emerald-800'
+            },
+            {
+              testId: 'summary-card-expense',
+              label: 'Expense',
+              value: formatIndianRupees(expenseRupees),
+              Icon: TrendingDown,
+              cardClass: 'bg-red-50/70 border-red-200',
+              iconClass: 'bg-red-100 text-red-700',
+              labelClass: 'text-red-900',
+              valueClass: 'text-red-700'
+            },
+            {
+              testId: 'summary-card-balance',
+              label: 'Balance',
+              value: formatIndianRupees(balanceRupees),
+              Icon: Scale,
+              cardClass: 'bg-indigo-50/80 border-indigo-200',
+              iconClass: 'bg-indigo-100 text-indigo-700',
+              labelClass: 'text-indigo-950',
+              valueClass: 'text-indigo-800'
+            }
+          ].map(({ testId, label, value, Icon, cardClass, iconClass, labelClass, valueClass }) => (
+            <div
+              key={testId}
+              data-testid={testId}
+              className={`${cardClass} p-2 sm:p-4 lg:p-5 rounded-xl sm:rounded-2xl border shadow-sm min-w-0 flex flex-col justify-between gap-1.5 sm:gap-2`}
+            >
+              <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
+                <div
+                  className={`w-5 h-5 sm:w-8 sm:h-8 rounded-lg sm:rounded-xl ${iconClass} flex items-center justify-center shrink-0`}
+                >
+                  <Icon className="w-3 h-3 sm:w-4 sm:h-4" />
                 </div>
-                <p className="text-[10px] sm:text-[11px] text-emerald-700/80 min-[520px]:hidden truncate">
-                  Collected revenue
-                </p>
-              </div>
-            </div>
-          </div>
-          <div className="text-right min-[520px]:text-left shrink-0 min-[520px]:shrink">
-            <div className="text-base sm:text-xl lg:text-2xl font-black text-emerald-700 break-words tabular-nums">
-              {formatIndianRupees(incomeRupees)}
-            </div>
-            <p className="hidden min-[520px]:block text-[11px] text-emerald-700/80 mt-1 truncate">
-              Collected customer revenue
-            </p>
-          </div>
-        </div>
-
-        <div
-          data-testid="summary-card-expense"
-          className="bg-red-50/70 p-3 sm:p-4 lg:p-5 rounded-2xl border border-red-200 shadow-sm min-w-0 flex items-center justify-between min-[520px]:block gap-3"
-        >
-          <div className="flex items-center justify-between gap-2 min-[520px]:mb-2 min-w-0">
-            <div className="flex items-center gap-2 min-w-0">
-              <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-xl bg-red-100 text-red-700 flex items-center justify-center shrink-0">
-                <TrendingDown className="w-4 h-4" />
-              </div>
-              <div className="min-w-0">
-                <div className="text-xs sm:text-sm font-bold text-red-900 truncate">
-                  Expense
+                <div className={`text-[11px] sm:text-sm font-bold ${labelClass} truncate`}>
+                  {label}
                 </div>
-                <p className="text-[10px] sm:text-[11px] text-red-700/80 min-[520px]:hidden truncate">
-                  Official &amp; personal
-                </p>
+              </div>
+              <div
+                className={`text-xs min-[380px]:text-[13px] sm:text-xl lg:text-2xl font-black ${valueClass} break-words leading-tight tabular-nums`}
+              >
+                {value}
               </div>
             </div>
-          </div>
-          <div className="text-right min-[520px]:text-left shrink-0 min-[520px]:shrink">
-            <div className="text-base sm:text-xl lg:text-2xl font-black text-red-700 break-words tabular-nums">
-              {formatIndianRupees(expenseRupees)}
-            </div>
-            <p className="hidden min-[520px]:block text-[11px] text-red-700/80 mt-1 truncate">
-              Official &amp; personal expenses
-            </p>
-          </div>
-        </div>
-
-        <div
-          data-testid="summary-card-balance"
-          className="bg-sky-50/80 p-3 sm:p-4 lg:p-5 rounded-2xl border border-sky-200 shadow-sm min-w-0 flex items-center justify-between min-[520px]:block gap-3"
-        >
-          <div className="flex items-center justify-between gap-2 min-[520px]:mb-2 min-w-0">
-            <div className="flex items-center gap-2 min-w-0">
-              <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-xl bg-sky-100 text-sky-700 flex items-center justify-center shrink-0">
-                <Scale className="w-4 h-4" />
-              </div>
-              <div className="min-w-0">
-                <div className="text-xs sm:text-sm font-bold text-sky-900 truncate">
-                  Balance
-                </div>
-                <p className="text-[10px] sm:text-[11px] text-sky-700/80 min-[520px]:hidden truncate">
-                  Income - Expense
-                </p>
-              </div>
-            </div>
-          </div>
-          <div className="text-right min-[520px]:text-left shrink-0 min-[520px]:shrink">
-            <div className="text-base sm:text-xl lg:text-2xl font-black text-sky-700 break-words tabular-nums">
-              {formatIndianRupees(balanceRupees)}
-            </div>
-            <p className="hidden min-[520px]:block text-[11px] text-sky-700/80 mt-1 truncate">
-              Income − Expense
-            </p>
-          </div>
-=======
-      <div className="grid min-w-0 grid-cols-2 lg:grid-cols-6 gap-3 sm:gap-4">
-        
-        <div className="min-w-0 bg-white p-3 sm:p-4 rounded-xl sm:rounded-2xl border border-slate-200/80 shadow-xs">
-          <div className="flex items-center justify-between gap-1 text-slate-600 mb-2">
-            <span className="min-w-0 text-[11px] sm:text-xs font-semibold leading-tight">Total Sites</span>
-            <Building2 className="w-4 h-4 shrink-0 text-sky-600" />
-          </div>
-          <div className="text-xl sm:text-2xl font-black text-slate-900 leading-tight">
-            {totalSitesCount}
-          </div>
-          <p className="text-[11px] text-slate-500 mt-1 leading-tight">Active customer jobs</p>
-        </div>
-
-        <div className="min-w-0 bg-white p-3 sm:p-4 rounded-xl sm:rounded-2xl border border-slate-200/80 shadow-xs">
-          <div className="flex items-center justify-between gap-1 text-slate-600 mb-2">
-            <span className="min-w-0 text-[11px] sm:text-xs font-semibold leading-tight">Gross Billing</span>
-            <IndianRupee className="w-4 h-4 shrink-0 text-slate-600" />
-          </div>
-          <div className="break-words text-lg sm:text-xl font-black tracking-tight text-slate-900 leading-tight">
-            {formatIndianRupees(grossBillRupees)}
-          </div>
-          <p className="text-[11px] text-slate-500 mt-1 leading-tight">Before discounts</p>
-        </div>
-
-        <div className="min-w-0 bg-white p-3 sm:p-4 rounded-xl sm:rounded-2xl border border-slate-200/80 shadow-xs">
-          <div className="flex items-center justify-between gap-1 text-slate-600 mb-2">
-            <span className="min-w-0 text-[11px] sm:text-xs font-semibold leading-tight">Discounts</span>
-            <Percent className="w-4 h-4 shrink-0 text-amber-600" />
-          </div>
-          <div className="break-words text-lg sm:text-xl font-black tracking-tight text-amber-700 leading-tight">
-            {formatIndianRupees(discountsRupees)}
-          </div>
-          <p className="text-[11px] text-slate-500 mt-1 leading-tight">Concessions given</p>
-        </div>
-
-        <div className="min-w-0 bg-white p-3 sm:p-4 rounded-xl sm:rounded-2xl border border-slate-200/80 shadow-xs">
-          <div className="flex items-center justify-between gap-1 text-slate-600 mb-2">
-            <span className="min-w-0 text-[11px] sm:text-xs font-semibold leading-tight">Net Billing</span>
-            <Receipt className="w-4 h-4 shrink-0 text-emerald-600" />
-          </div>
-          <div className="break-words text-lg sm:text-xl font-black tracking-tight text-emerald-700 leading-tight">
-            {formatIndianRupees(netBillingRupees)}
-          </div>
-          <p className="text-[11px] text-slate-500 mt-1 leading-tight">Final collected revenue</p>
->>>>>>> origin/master
-        </div>
+          ))}
         </section>
 
-<<<<<<< HEAD
         <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-3 sm:p-4 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5 text-xs font-bold text-slate-700">
-              <Calendar className="w-4 h-4 text-sky-600 shrink-0" />
-              <span>Filter Metrics</span>
-            </div>
-            <div className="flex flex-wrap items-center gap-1.5">
-              {(['year', 'month', 'day'] as const).map((mode) => (
+            <div className="flex flex-wrap items-center gap-2 text-xs font-bold text-slate-700">
+              <div className="flex items-center gap-1.5">
+                <Calendar className="w-4 h-4 text-sky-600 shrink-0" />
+                <span>Filter Metrics</span>
+              </div>
+              <div
+                data-testid="dashboard-shared-date-nav"
+                className="inline-flex items-center gap-1 bg-slate-100 border border-slate-200 rounded-lg px-1 py-0.5"
+              >
                 <button
-                  key={mode}
                   type="button"
-                  onClick={() => setFilterMode(mode)}
-                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors ${
-                    filterMode === mode
-                      ? 'bg-sky-600 text-white'
-                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                  }`}
+                  data-testid="dashboard-shared-prev-date"
+                  aria-label="Previous date"
+                  title="Previous date"
+                  onClick={() => stepSharedDate(-1)}
+                  className="p-1 rounded-md text-slate-700 hover:bg-white active:bg-slate-200 transition-colors"
                 >
-                  {mode === 'year' ? `Full Year (${selectedYear})` : mode === 'month' ? 'By Month' : 'By Date'}
+                  <ChevronLeft className="w-3.5 h-3.5" />
                 </button>
-              ))}
-              {filterMode === 'month' && (
-                <input
-                  type="month"
-                  aria-label="Filter dashboard month"
-                  value={selectedMonth}
-                  onChange={(e) => setSelectedMonth(e.target.value)}
-                  className="px-2 py-1 text-xs border border-slate-200 rounded-lg bg-slate-50 font-semibold"
-                />
-              )}
-              {filterMode === 'day' && (
-                <input
-                  type="date"
-                  aria-label="Filter dashboard date"
-                  value={selectedDay}
-                  onChange={(e) => setSelectedDay(e.target.value)}
-                  className="px-2 py-1 text-xs border border-slate-200 rounded-lg bg-slate-50 font-semibold"
-                />
-              )}
+                <span
+                  data-testid="filter-metrics-date-display"
+                  className="px-1.5 py-0.5 text-[11px] font-extrabold text-slate-900 tabular-nums"
+                >
+                  {formatIsoDateToDisplayDDMMYYYY(selectedDay)}
+                </span>
+                <button
+                  type="button"
+                  data-testid="dashboard-shared-next-date"
+                  aria-label="Next date"
+                  title="Next date"
+                  onClick={() => stepSharedDate(1)}
+                  disabled={!canStepSharedNextDate}
+                  className="p-1 rounded-md text-slate-700 hover:bg-white active:bg-slate-200 disabled:opacity-35 disabled:cursor-not-allowed transition-colors"
+                >
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
             </div>
           </div>
 
           <div
             data-testid="dashboard-operational-metrics"
-            className="grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-3"
+            className="grid grid-cols-2 gap-2.5 sm:gap-3"
           >
-            <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-100">
-              <div className="text-[10px] font-bold uppercase text-slate-500">Total Sites</div>
-              <div className="text-base font-black text-slate-900 tabular-nums">{activeSites.length}</div>
-            </div>
-            <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-100">
-              <div className="text-[10px] font-bold uppercase text-slate-500">Tanks Serviced</div>
-              <div className="text-base font-black text-sky-700 tabular-nums">{totalTanksServiced}</div>
-            </div>
-            <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-100">
-              <div className="text-[10px] font-bold uppercase text-slate-500">Gross Billing Value</div>
-              <div className="text-sm sm:text-base font-black text-slate-900 tabular-nums">
-                {formatIndianRupees(toRupees(grossBillingPaise))}
-              </div>
-            </div>
-            <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-100">
-              <div className="text-[10px] font-bold uppercase text-slate-500">Total Discounts</div>
-              <div className="text-sm sm:text-base font-black text-amber-700 tabular-nums">
-                {formatIndianRupees(toRupees(discountTotalPaise))}
-              </div>
-            </div>
-            <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-100">
-              <div className="text-[10px] font-bold uppercase text-slate-500">Official Expenses</div>
-              <div className="text-sm font-black text-sky-800 tabular-nums">
-                {formatIndianRupees(toRupees(officialExpensePaise))}
-              </div>
-            </div>
-            <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-100">
-              <div className="text-[10px] font-bold uppercase text-slate-500">Personal Expenses</div>
-              <div className="text-sm font-black text-teal-700 tabular-nums">
-                {formatIndianRupees(toRupees(personalExpensePaise))}
-              </div>
-            </div>
-            <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-100">
-              <div className="text-[10px] font-bold uppercase text-slate-500">
-                Current Month ({currentMonthIst})
-              </div>
-              <div className="text-xs font-bold text-slate-800 tabular-nums">
-                {currentMonthSummary.activeSites.length} sites •{' '}
-                {formatIndianRupees(currentMonthSummary.incomeRupees)}
-              </div>
-            </div>
-            <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-100">
-              <div className="text-[10px] font-bold uppercase text-slate-500">Unbilled Active Sites</div>
-              <div className="text-base font-black text-amber-700 tabular-nums">{unbilledCount}</div>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2 pt-1">
-            <button
-              type="button"
-              onClick={() => onNavigateToTab('customers')}
-              className="px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-[11px] font-bold inline-flex items-center gap-1"
+            <div
+              data-testid="filter-metric-net-bill"
+              className="p-2.5 sm:p-3 rounded-xl bg-orange-50 border border-orange-200"
             >
-              <Users className="w-3.5 h-3.5" />
-              <span>Customers{typeof customerCount === 'number' ? ` (${customerCount})` : ''}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onNavigateToTab('billing')}
-              className="px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-[11px] font-bold inline-flex items-center gap-1"
+              <div className="text-[10px] font-bold uppercase text-orange-950">Net Bill</div>
+              <div className="text-base font-black text-slate-900 tabular-nums">{filteredActiveSites.length}</div>
+            </div>
+            <div
+              data-testid="filter-metric-amount"
+              className="p-2.5 sm:p-3 rounded-xl bg-emerald-50 border border-emerald-200"
             >
-              <Receipt className="w-3.5 h-3.5" />
-              <span>Billing &amp; Invoices ({invoices.filter((i) => !i.isDeleted).length})</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onNavigateToTab('reports')}
-              className="px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-[11px] font-bold inline-flex items-center gap-1"
+              <div className="text-[10px] font-bold uppercase text-emerald-950">Income</div>
+              <div className="text-sm sm:text-base font-black text-emerald-800 tabular-nums">
+                {formatIndianRupees(filteredIncomeRupees)}
+              </div>
+            </div>
+            <div
+              data-testid="filter-metric-official-expense"
+              className="p-2.5 sm:p-3 rounded-xl bg-sky-50 border border-sky-200"
             >
-              <FileSpreadsheet className="w-3.5 h-3.5" />
-              <span>Full Reports</span>
-            </button>
+              <div className="text-[10px] font-bold uppercase text-sky-950">Official Expense</div>
+              <div className="text-sm sm:text-base font-black text-sky-900 tabular-nums">
+                {formatIndianRupees(toRupees(filteredOfficialExpensePaise))}
+              </div>
+            </div>
+            <div
+              data-testid="filter-metric-personal-expense"
+              className="p-2.5 sm:p-3 rounded-xl bg-sky-50 border border-sky-200"
+            >
+              <div className="text-[10px] font-bold uppercase text-sky-950">Personal Expense</div>
+              <div className="text-sm sm:text-base font-black text-sky-900 tabular-nums">
+                {formatIndianRupees(toRupees(filteredPersonalExpensePaise))}
+              </div>
+            </div>
           </div>
         </div>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-3 sm:gap-4">
-        <div className="bg-white p-3.5 sm:p-5 rounded-2xl sm:rounded-3xl border border-slate-200 shadow-sm flex flex-col justify-between min-w-0">
-          <div>
-            <div className="flex items-center justify-between gap-2 mb-2 sm:mb-3">
-              <div className="flex items-center gap-2 min-w-0">
-                <div className="w-7 h-7 sm:w-8 sm:h-8 shrink-0 rounded-lg bg-sky-50 text-sky-700 flex items-center justify-center font-bold">
-                  <Building2 className="w-4 h-4" />
-                </div>
-                <h2 className="text-sm sm:text-base font-bold text-slate-900 leading-snug">
-                  Site Details & Customer Ledger
-                </h2>
-=======
-        <div className="min-w-0 bg-white p-3 sm:p-4 rounded-xl sm:rounded-2xl border border-slate-200/80 shadow-xs">
-          <div className="flex items-center justify-between gap-1 text-slate-600 mb-2">
-            <span className="min-w-0 text-[11px] sm:text-xs font-semibold leading-tight">Official Expenses</span>
-            <Wallet className="w-4 h-4 shrink-0 text-rose-600" />
+      <section
+        data-testid="dashboard-selected-date-activity"
+        aria-label={`Activity for ${formatIsoDateToDisplayDDMMYYYY(selectedDay)}`}
+        className="space-y-3"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2 px-0.5">
+          <div className="flex items-center gap-2">
+            <h2 className="text-xs sm:text-sm font-black uppercase tracking-wider text-slate-800">
+              Selected Date Summary — {formatIsoDateToDisplayDDMMYYYY(selectedDay)}
+            </h2>
           </div>
-          <div className="break-words text-lg sm:text-xl font-black tracking-tight text-rose-700 leading-tight">
-            {formatIndianRupees(officialExpensesRupees)}
-          </div>
-          <p className="text-[11px] text-slate-500 mt-1 leading-tight">Operating costs</p>
+          <span className="text-[11px] font-semibold text-slate-500">
+            {selectedDateActivity.sites.length} Sites • Official {formatIndianRupees(selectedDateActivity.officialTotalRupees)} • Personal {formatIndianRupees(selectedDateActivity.personalTotalRupees)}
+          </span>
         </div>
 
-        <div className="min-w-0 bg-white p-3 sm:p-4 rounded-xl sm:rounded-2xl border border-slate-200/80 shadow-xs">
-          <div className="flex items-center justify-between gap-1 text-slate-600 mb-2">
-            <span className="min-w-0 text-[11px] sm:text-xs font-semibold leading-tight">Net Margin</span>
-            <TrendingUp className="w-4 h-4 shrink-0 text-sky-600" />
-          </div>
-          <div className={`break-words text-lg sm:text-xl font-black tracking-tight leading-tight ${netMarginRupees >= 0 ? 'text-sky-700' : 'text-red-700'}`}>
-            {formatIndianRupees(netMarginRupees)}
-          </div>
-          <p className="text-[11px] text-slate-500 mt-1 leading-tight">Revenue - Official</p>
-        </div>
-
-      </div>
-
-      <div className="grid min-w-0 grid-cols-1 md:grid-cols-2 gap-4">
-        
-        <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs flex flex-col justify-between">
-          <div>
-            <div className="flex items-center justify-between mb-3">
-              <div className="min-w-0 flex items-center gap-2">
-                <div className="w-8 h-8 shrink-0 rounded-lg bg-sky-50 text-sky-700 flex items-center justify-center font-bold">
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-3 sm:gap-4">
+          <div
+            data-testid="selected-date-sites-card"
+            className="bg-orange-50 border border-orange-200 rounded-2xl p-3.5 sm:p-4 space-y-2.5 shadow-xs"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <div className="w-7 h-7 rounded-lg bg-orange-100 text-orange-700 flex items-center justify-center shrink-0">
                   <Building2 className="w-4 h-4" />
                 </div>
-                <h2 className="min-w-0 font-bold text-sm text-slate-900 leading-tight">Site Details & Customer Ledger</h2>
->>>>>>> origin/master
+                <h3 className="text-xs sm:text-sm font-black text-orange-950">
+                  Site Entries ({selectedDateActivity.sites.length})
+                </h3>
               </div>
-              <span className="text-[11px] sm:text-xs font-semibold text-slate-500 shrink-0 whitespace-nowrap">
-                {activeSites.length} Records
+              <span className="text-xs font-black text-emerald-800 tabular-nums">
+                {formatIndianRupees(selectedDateActivity.siteBillTotalRupees)}
               </span>
             </div>
-<<<<<<< HEAD
-            <p className="text-[11px] sm:text-xs text-slate-600 mb-3 sm:mb-4 leading-snug sm:leading-relaxed">
-=======
-            <p className="text-xs text-slate-600 mb-3 leading-relaxed">
->>>>>>> origin/master
-              Customer site records, tank volume measurements (L*B*H in Feet, Litres), physical bill numbers, and Cash/Online billing history.
-            </p>
+
+            {selectedDateActivity.sites.length === 0 ? (
+              <div className="py-4 text-center text-xs text-orange-900/70 bg-white/70 rounded-xl border border-orange-100">
+                No site entries recorded for {formatIsoDateToDisplayDDMMYYYY(selectedDay)}.
+              </div>
+            ) : (
+              <div className="space-y-1.5">
+                {selectedDateActivity.sites.map((site) => (
+                  <div
+                    key={site.id}
+                    className="p-2.5 rounded-xl bg-white border border-orange-100 flex items-start justify-between gap-2 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <div className="font-bold text-slate-900 truncate">
+                        {formatCustomerDisplayName(site.customerName, resolveSiteCustomerPrefix(site))}
+                      </div>
+                      <div className="text-[11px] text-slate-600 truncate">
+                        Site #{site.siteNumber ?? site.sequenceNumber} • {site.location}
+                      </div>
+                    </div>
+                    <div className="text-right shrink-0">
+                      <div className="font-black text-emerald-800 tabular-nums">
+                        {formatIndianRupees(toRupees(site.finalValuePaise))}
+                      </div>
+                      <div className="text-[10px] font-semibold text-slate-500">
+                        {site.paymentMode}
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
 
-          <div className="flex items-center gap-2 pt-2 border-t border-slate-100">
+          <div
+            data-testid="selected-date-official-expenses-card"
+            className="bg-sky-50 border border-sky-200 rounded-2xl p-3.5 sm:p-4 space-y-2.5 shadow-xs"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <div className="w-7 h-7 rounded-lg bg-sky-100 text-sky-700 flex items-center justify-center shrink-0">
+                  <Wallet className="w-4 h-4" />
+                </div>
+                <h3 className="text-xs sm:text-sm font-black text-sky-950">
+                  Official Expenses
+                </h3>
+              </div>
+              <span className="text-xs font-black text-sky-900 tabular-nums">
+                {formatIndianRupees(selectedDateActivity.officialTotalRupees)}
+              </span>
+            </div>
+
+            {selectedDateActivity.officialExpenses.length === 0 ? (
+              <div className="py-4 text-center text-xs text-sky-900/70 bg-white/70 rounded-xl border border-sky-100">
+                No official expenses recorded for {formatIsoDateToDisplayDDMMYYYY(selectedDay)}.
+              </div>
+            ) : (
+              <div className="space-y-1.5">
+                {selectedDateActivity.officialExpenses.map((item) => (
+                  <div
+                    key={item.id}
+                    className="p-2.5 rounded-xl bg-white border border-sky-100 flex items-center justify-between gap-2 text-xs"
+                  >
+                    <span className="font-semibold text-slate-800 truncate">{item.description}</span>
+                    <span className="font-black text-sky-900 tabular-nums shrink-0">
+                      {formatIndianRupees(item.amountRupees)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div
+            data-testid="selected-date-personal-expenses-card"
+            className="bg-sky-50 border border-sky-200 rounded-2xl p-3.5 sm:p-4 space-y-2.5 shadow-xs"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <div className="w-7 h-7 rounded-lg bg-sky-100 text-sky-700 flex items-center justify-center shrink-0">
+                  <Wallet className="w-4 h-4" />
+                </div>
+                <h3 className="text-xs sm:text-sm font-black text-sky-950">
+                  Personal Expenses
+                </h3>
+              </div>
+              <span className="text-xs font-black text-sky-900 tabular-nums">
+                {formatIndianRupees(selectedDateActivity.personalTotalRupees)}
+              </span>
+            </div>
+
+            {selectedDateActivity.personalExpenses.length === 0 ? (
+              <div className="py-4 text-center text-xs text-sky-900/70 bg-white/70 rounded-xl border border-sky-100">
+                No personal expenses recorded for {formatIsoDateToDisplayDDMMYYYY(selectedDay)}.
+              </div>
+            ) : (
+              <div className="space-y-1.5">
+                {selectedDateActivity.personalExpenses.map((item) => (
+                  <div
+                    key={item.id}
+                    className="p-2.5 rounded-xl bg-white border border-sky-100 flex items-center justify-between gap-2 text-xs"
+                  >
+                    <span className="font-semibold text-slate-800 truncate">{item.description}</span>
+                    <span className="font-black text-sky-900 tabular-nums shrink-0">
+                      {formatIndianRupees(item.amountRupees)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      </section>
+
+      <section
+        data-testid="dashboard-pending-dues-section"
+        aria-label="PENDING AMOUNT"
+        className="bg-white rounded-2xl sm:rounded-3xl border border-amber-200 shadow-sm p-3.5 sm:p-5 space-y-3"
+      >
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-8 h-8 rounded-xl bg-amber-100 text-amber-800 flex items-center justify-center shrink-0">
+              <CreditCard className="w-4 h-4" />
+            </div>
+            <div className="min-w-0">
+              <h2 className="text-sm sm:text-base font-black text-slate-900">PENDING AMOUNT</h2>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5 text-xs">
+            <span
+              data-testid="dashboard-pending-dues-total"
+              className="px-2.5 py-1 rounded-full bg-amber-50 border border-amber-200 font-bold text-amber-900 tabular-nums"
+            >
+              PENDING AMOUNT: {formatIndianRupees(pendingDuesSummary.totalOutstandingRupees)}
+            </span>
+            <span
+              data-testid="dashboard-pending-dues-sites-count"
+              className="px-2.5 py-1 rounded-full bg-orange-50 border border-orange-200 font-bold text-orange-900 tabular-nums"
+            >
+              {pendingDuesSummary.items.length}{' '}
+              {pendingDuesSummary.items.length === 1 ? 'Site' : 'Sites'}
+            </span>
+            <span
+              data-testid="dashboard-pending-dues-customers-count"
+              className="px-2.5 py-1 rounded-full bg-sky-50 border border-sky-200 font-bold text-sky-900 tabular-nums"
+            >
+              {pendingDuesSummary.customerCount}{' '}
+              {pendingDuesSummary.customerCount === 1 ? 'Customer' : 'Customers'}
+            </span>
+            <button
+              type="button"
+              data-testid="dashboard-view-all-pending-dues-btn"
+              onClick={() => {
+                if (onOpenPendingDues) {
+                  onOpenPendingDues();
+                } else {
+                  setPendingModalCollectKey(null);
+                  setIsPendingDuesModalOpen(true);
+                }
+              }}
+              className="px-3 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold text-[11px]"
+            >
+              View All PENDING AMOUNT
+            </button>
+          </div>
+        </div>
+
+        {pendingDuesSummary.items.length === 0 ? (
+          <div
+            data-testid="dashboard-pending-dues-empty"
+            className="py-4 px-4 rounded-xl bg-emerald-50/50 border border-emerald-200 text-center text-xs font-semibold text-emerald-800"
+          >
+            All recorded bills are settled.
+          </div>
+        ) : (
+          <div className="space-y-2">
+            {pendingDuesSummary.items.slice(0, 5).map((due) => (
+              <div
+                key={due.dueKey}
+                data-testid={`dashboard-pending-site-${due.dueKey}`}
+                className="p-3 rounded-xl bg-amber-50/40 border border-amber-200/80 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
+              >
+                <div className="min-w-0 space-y-0.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-black text-slate-900 text-sm">{due.customerDisplayName}</span>
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                        due.status === 'PARTIALLY_PAID'
+                          ? 'bg-amber-100 text-amber-900 border-amber-300'
+                          : 'bg-red-100 text-red-800 border-red-200'
+                      }`}
+                    >
+                      {due.statusLabel}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-slate-600">
+                    {due.siteNumber && <span className="font-semibold text-slate-800">Site #{due.siteNumber}</span>}
+                    {due.location && <span>{due.location}</span>}
+                    {due.receiptNumber && <span className="font-mono font-semibold">Receipt #{due.receiptNumber}</span>}
+                    {due.contactNumber && (
+                      <span className="inline-flex items-center gap-1">
+                        <Phone className="w-3 h-3 text-slate-400" />
+                        {due.contactNumber}
+                      </span>
+                    )}
+                    <span className="tabular-nums">{formatIsoDateToDisplayDDMMYYYY(due.invoiceDate)}</span>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-3 shrink-0">
+                  <div className="text-right">
+                    <div className="text-[10px] text-slate-500 uppercase font-bold">Bill Amount</div>
+                    <div className="font-bold text-slate-800 tabular-nums">{formatIndianRupees(due.billTotalRupees)}</div>
+                  </div>
+                  <div className="text-right">
+                    <div className="text-[10px] text-emerald-700 uppercase font-bold">Received</div>
+                    <div className="font-bold text-emerald-700 tabular-nums">{formatIndianRupees(due.paidRupees)}</div>
+                  </div>
+                  <div className="text-right">
+                    <div className="text-[10px] text-red-700 uppercase font-bold">Outstanding</div>
+                    <div className="font-black text-red-700 tabular-nums">{formatIndianRupees(due.outstandingRupees)}</div>
+                  </div>
+                  {onRecordPayment && (
+                    <button
+                      type="button"
+                      data-testid={`dashboard-collect-payment-${due.invoiceId || due.stableSiteId}`}
+                      onClick={() => {
+                        setPendingModalCollectKey(due.invoiceId || due.stableSiteId);
+                        setIsPendingDuesModalOpen(true);
+                      }}
+                      className="px-2.5 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-700 text-white font-bold text-[11px] whitespace-nowrap"
+                    >
+                      Collect Payment
+                    </button>
+                  )}
+                  {onOpenSiteRecord && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenSiteRecord(due.siteId, due.siteYear)}
+                      className="px-2 py-1 rounded-lg bg-white hover:bg-sky-50 border border-slate-200 text-sky-800 font-bold text-[11px] inline-flex items-center gap-1"
+                    >
+                      <ExternalLink className="w-3 h-3" />
+                      <span>Site</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+
+      {nearDueEntries.length > 0 && (
+        <div
+          data-testid="dashboard-next-due-overview-card"
+          className="bg-white rounded-2xl sm:rounded-3xl border border-sky-200 shadow-sm p-3.5 sm:p-5 space-y-3"
+        >
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-8 h-8 rounded-xl bg-sky-100 text-sky-700 flex items-center justify-center shrink-0">
+                <CalendarClock className="w-4 h-4" />
+              </div>
+              <h2 className="text-sm sm:text-base font-black text-slate-900">
+                Next Due Reminders (15 Days)
+              </h2>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {nextDueSummary.overdueCount > 0 && (
+                <div className="px-2.5 py-1 rounded-xl bg-red-50 border border-red-200 text-xs">
+                  <span className="text-red-700 font-semibold">Overdue: </span>
+                  <strong className="text-red-900 tabular-nums">{nextDueSummary.overdueCount}</strong>
+                </div>
+              )}
+              <button
+                type="button"
+                data-testid="dashboard-open-next-due-btn"
+                onClick={() => setDashboardTab('next-due')}
+                className="px-3.5 py-1.5 bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold rounded-xl transition-colors whitespace-nowrap"
+              >
+                Open Next Due
+              </button>
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            {nearDueEntries.slice(0, 6).map((entry) => (
+              <div
+                key={entry.dueEventKey}
+                data-testid={`dashboard-near-due-${entry.dueEventKey}`}
+                className="p-2.5 sm:p-3 rounded-xl bg-sky-50/50 border border-sky-200/80 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
+              >
+                <div className="min-w-0 space-y-0.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-black text-slate-900 text-sm">{entry.customerDisplayName}</span>
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                        entry.isOverdue
+                          ? 'bg-red-100 text-red-800 border-red-200'
+                          : entry.daysUntilDue === 0
+                            ? 'bg-amber-100 text-amber-900 border-amber-300'
+                            : 'bg-sky-100 text-sky-800 border-sky-200'
+                      }`}
+                    >
+                      {entry.statusLabel}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-slate-600">
+                    <span className="font-semibold text-slate-800">Site #{entry.siteNumber}</span>
+                    <span>{entry.serviceCycleLabel}</span>
+                    {entry.siteAddress && <span>{entry.siteAddress}</span>}
+                    {entry.contactNumber && (
+                      <span className="inline-flex items-center gap-1">
+                        <Phone className="w-3 h-3 text-slate-400" />
+                        {entry.contactNumber}
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                <div className="text-right shrink-0">
+                  <div className="text-[10px] uppercase font-bold text-slate-500">Due Date</div>
+                  <div className={`font-black tabular-nums ${entry.isOverdue ? 'text-red-700' : 'text-sky-900'}`}>
+                    {formatIsoDateToDisplayDDMMYYYY(entry.nextDueDate)}
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      <div
+        data-testid="recent-site-details-section"
+        className="bg-orange-50/40 rounded-2xl sm:rounded-3xl border border-orange-200 shadow-sm p-3.5 sm:p-5 min-w-0 space-y-3"
+      >
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+          <div className="flex items-center justify-between gap-2 min-w-0">
+            <div className="flex items-center gap-2 min-w-0">
+              <Layers className="w-4 h-4 text-orange-600 shrink-0" />
+              <h3 className="font-bold text-orange-950 text-xs sm:text-sm truncate">Recent Site Visits</h3>
+            </div>
             <button
               type="button"
               onClick={() => onNavigateToTab('sites')}
-<<<<<<< HEAD
-              className="flex-1 min-w-0 py-2 px-2.5 sm:px-3 bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold rounded-xl transition-colors truncate"
-=======
-              className="min-h-10 flex-1 py-2 px-3 bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold rounded-xl transition-colors"
->>>>>>> origin/master
+              className="text-xs font-bold text-orange-800 hover:underline shrink-0 whitespace-nowrap sm:hidden"
             >
-              View Sites Table
+              View All ({yearActiveSites.length})
             </button>
+          </div>
+          <div className="flex flex-wrap items-center justify-between sm:justify-end gap-2">
+            <DateMonthArrowNavigator
+              selectedDate={selectedDay}
+              selectedMonth={selectedMonth}
+              maxDate={todayIst}
+              activeScope={recentSiteScope}
+              onActivateScope={(scope) => {
+                setRecentSiteScope(scope);
+              }}
+              allButtonLabel="All"
+              dateFormatMode="dd-mmm"
+              onSelectMonth={(nextMonth) => {
+                setSelectedMonth(nextMonth);
+                if (selectedDay.slice(0, 7) !== nextMonth) {
+                  const candidate = `${nextMonth}-01`;
+                  setSelectedDay(candidate <= todayIst ? candidate : todayIst);
+                }
+                setRecentSiteScope('month');
+              }}
+              onSelectDate={(nextDate) => {
+                updateSharedDate(nextDate);
+                setRecentSiteScope('day');
+              }}
+              variant="light"
+              testIdPrefix="recent-site-nav"
+            />
             <button
               type="button"
-              onClick={onOpenNewSiteModal}
-<<<<<<< HEAD
-              className="shrink-0 py-2 px-3 bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold rounded-xl transition-colors flex items-center gap-1 whitespace-nowrap"
-=======
-              className="min-h-10 shrink-0 py-2 px-3 bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold rounded-xl transition-colors flex items-center justify-center gap-1"
->>>>>>> origin/master
+              onClick={() => onNavigateToTab('sites')}
+              className="hidden sm:inline-block text-xs font-bold text-orange-800 hover:underline shrink-0 whitespace-nowrap"
             >
-              <Plus className="w-3.5 h-3.5 shrink-0" />
-              <span>Add Entry</span>
+              View All ({yearActiveSites.length})
             </button>
           </div>
         </div>
 
-<<<<<<< HEAD
-        <div className="bg-white p-3.5 sm:p-5 rounded-2xl sm:rounded-3xl border border-slate-200 shadow-sm flex flex-col justify-between min-w-0">
-          <div>
-            <div className="flex items-center justify-between gap-2 mb-2 sm:mb-3">
-              <div className="flex items-center gap-2 min-w-0">
-                <div className="w-7 h-7 sm:w-8 sm:h-8 shrink-0 rounded-lg bg-teal-50 text-teal-700 flex items-center justify-center font-bold">
-                  <Wallet className="w-4 h-4" />
-                </div>
-                <h2 className="text-sm sm:text-base font-bold text-slate-900 leading-snug">
-                  Daily Accounts & Expenses
-                </h2>
-=======
-        <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs flex flex-col justify-between">
-          <div>
-            <div className="flex items-center justify-between mb-3">
-              <div className="min-w-0 flex items-center gap-2">
-                <div className="w-8 h-8 shrink-0 rounded-lg bg-teal-50 text-teal-700 flex items-center justify-center font-bold">
-                  <Wallet className="w-4 h-4" />
-                </div>
-                <h2 className="min-w-0 font-bold text-sm text-slate-900 leading-tight">Daily Accounts & Expenses</h2>
->>>>>>> origin/master
-              </div>
-              <span className="text-[11px] sm:text-xs font-semibold text-slate-500 shrink-0 whitespace-nowrap">
-                {activeAccounts.length} Days Logged
-              </span>
-            </div>
-<<<<<<< HEAD
-            <p className="text-[11px] sm:text-xs text-slate-600 mb-3 sm:mb-4 leading-snug sm:leading-relaxed">
-=======
-            <p className="text-xs text-slate-600 mb-3 leading-relaxed">
->>>>>>> origin/master
-              Official operating expenses (attendance wages+tea+bata, transport, spares, salary) and combined household personal expenses.
-            </p>
-          </div>
-
-          <div className="flex items-center gap-2 pt-2 border-t border-slate-100">
-            <button
-              type="button"
-              onClick={() => onNavigateToTab('accounts')}
-<<<<<<< HEAD
-              className="flex-1 min-w-0 py-2 px-2.5 sm:px-3 bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold rounded-xl transition-colors truncate"
-=======
-              className="min-h-10 flex-1 py-2 px-3 bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold rounded-xl transition-colors"
->>>>>>> origin/master
-            >
-              View Accounts Ledger
-            </button>
-            <button
-              type="button"
-              onClick={() => onOpenAccountsEntry()}
-<<<<<<< HEAD
-              className="shrink-0 py-2 px-3 bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold rounded-xl transition-colors flex items-center gap-1 whitespace-nowrap"
-=======
-              className="min-h-10 shrink-0 py-2 px-3 bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold rounded-xl transition-colors flex items-center justify-center gap-1"
->>>>>>> origin/master
-            >
-              <Plus className="w-3.5 h-3.5 shrink-0" />
-              <span>Add Expense</span>
-            </button>
-          </div>
-        </div>
-      </div>
-
-<<<<<<< HEAD
-      <div className="bg-white rounded-2xl sm:rounded-3xl border border-slate-200 shadow-sm p-3.5 sm:p-5 min-w-0">
-        <div className="flex items-center justify-between gap-2 mb-3 sm:mb-4">
-          <div className="flex items-center gap-2 min-w-0">
-            <Layers className="w-4 h-4 text-sky-600 shrink-0" />
-            <h3 className="font-bold text-slate-900 text-xs sm:text-sm truncate">Recent Customer Site Visits</h3>
-=======
-      <div className="min-w-0 bg-white rounded-2xl border border-slate-200 shadow-xs p-4">
-        <div className="flex items-center justify-between mb-4">
-          <div className="flex items-center gap-2">
-            <Layers className="w-4 h-4 text-sky-600" />
-            <h3 className="font-bold text-slate-900 text-sm">Recent Customer Site Visits</h3>
->>>>>>> origin/master
-          </div>
-          <button
-            type="button"
-            onClick={() => onNavigateToTab('sites')}
-            className="text-xs font-bold text-sky-700 hover:underline shrink-0 whitespace-nowrap"
-          >
-            View All ({activeSites.length})
-          </button>
-        </div>
-
-        {activeSites.length === 0 ? (
-<<<<<<< HEAD
-          <div className="text-center py-6 sm:py-8 text-slate-400 text-xs">
-            No customer site entries logged for {selectedYear} yet. Tap &quot;New Site Entry&quot; to record a job.
-=======
-          <div className="flex flex-col items-center justify-center text-center rounded-xl border border-dashed border-slate-200 bg-slate-50 px-4 py-6">
-            <MapPin className="w-6 h-6 text-sky-600 mb-2" aria-hidden="true" />
-            <p className="text-sm font-semibold text-slate-700">No customer site visits yet</p>
-            <p className="mt-1 max-w-md text-xs leading-relaxed text-slate-500">
-              No customer site entries logged for {selectedYear}. Click "New Site Entry" to record a job.
-            </p>
->>>>>>> origin/master
+        {recentDisplayedSites.length === 0 ? (
+          <div className="text-center py-6 sm:py-8 text-orange-900/70 text-xs bg-white/70 rounded-xl border border-orange-100">
+            {recentSiteScope === 'day'
+              ? `No site records for ${formatIsoDateToDisplayDDMMYYYY(selectedDay)}.`
+              : recentSiteScope === 'month'
+                ? `No site records for ${selectedMonth.slice(5, 7)}/${selectedMonth.slice(0, 4)}.`
+                : `No site records for ${selectedYear}.`}
           </div>
         ) : (
           <>
             <div className="md:hidden divide-y divide-slate-100">
-              {activeSites.slice(0, 5).map((s) => (
-                <div key={s.id} className="py-2.5 first:pt-0 last:pb-0 space-y-1">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <div className="text-xs font-bold text-slate-900 truncate">
-                        {s.customerName}
+              {recentDisplayedSites.map((s) => {
+                const savedInvoice = resolveInvoiceForSite(s, invoices);
+                return (
+                  <div key={s.id} className="py-2.5 first:pt-0 last:pb-0 space-y-1.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold text-slate-900 truncate">
+                          {formatCustomerDisplayName(s.customerName, resolveSiteCustomerPrefix(s))}
+                        </div>
+                        <div className="text-[11px] text-slate-500 truncate">
+                          {s.location}
+                        </div>
                       </div>
-                      <div className="text-[11px] text-slate-500 truncate">
-                        {s.location}
+                      <div className="text-right shrink-0">
+                        <div className="text-xs font-black text-slate-900">
+                          {formatIndianRupees(toRupees(s.finalValuePaise))}
+                        </div>
+                        <span
+                          className={`inline-block px-1.5 py-0.5 rounded-full text-[10px] font-bold ${getPaymentModeBadgeClass(
+                            s.paymentMode
+                          )}`}
+                        >
+                          {s.paymentMode}
+                        </span>
                       </div>
                     </div>
-                    <div className="text-right shrink-0">
-                      <div className="text-xs font-black text-slate-900">
-                        {formatIndianRupees(toRupees(s.finalValuePaise))}
-                      </div>
-                      <span
-                        className={`inline-block px-1.5 py-0.5 rounded-full text-[10px] font-bold ${
-                          s.paymentMode === 'Cash'
-                            ? 'bg-emerald-50 text-emerald-700'
-                            : 'bg-sky-50 text-sky-700'
-                        }`}
-                      >
-                        {s.paymentMode}
-                      </span>
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[10px] text-slate-500">
+                      <span className="tabular-nums">{formatIsoDateToDisplayDDMMYYYY(s.workDate)}</span>
+                      <span>{s.totalTanks} {s.totalTanks === 1 ? 'Tank' : 'Tanks'}</span>
+                      {s.billNumber?.trim() && <span className="font-mono">Bill #{s.billNumber}</span>}
                     </div>
+                    {savedInvoice && (
+                      <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                        <button
+                          type="button"
+                          data-testid={`recent-site-view-bill-${s.id}`}
+                          onClick={() => setViewingRecentInvoiceId(savedInvoice.invoiceId)}
+                          className="px-2.5 py-1 rounded-lg bg-sky-50 hover:bg-sky-100 text-sky-700 border border-sky-200 text-[11px] font-bold inline-flex items-center gap-1"
+                        >
+                          <Eye className="w-3 h-3" />
+                          <span>View Bill</span>
+                        </button>
+                        <button
+                          type="button"
+                          data-testid={`recent-site-whatsapp-bill-${s.id}`}
+                          onClick={() => setSharingWhatsAppInvoiceId(savedInvoice.invoiceId)}
+                          className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold inline-flex items-center gap-1"
+                        >
+                          <MessageCircle className="w-3 h-3" />
+                          <span>Send Bill on WhatsApp</span>
+                        </button>
+                      </div>
+                    )}
                   </div>
-                  <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[10px] text-slate-500">
-                    <span>{s.workDate}</span>
-                    <span>{s.totalTanks} {s.totalTanks === 1 ? 'Tank' : 'Tanks'}</span>
-                    <span className="font-mono">Bill #{s.billNumber}</span>
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
 
             <div className="hidden md:block overflow-x-auto">
@@ -837,49 +1230,126 @@ export const DashboardScreen: React.FC<DashboardScreenProps> = ({
                     <th className="pb-2">Bill No.</th>
                     <th className="pb-2">Mode</th>
                     <th className="pb-2 text-right">Final Amount</th>
+                    <th className="pb-2 text-center">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {activeSites.slice(0, 5).map((s) => (
-                    <tr key={s.id} className="hover:bg-slate-50/50">
-                      <td className="py-2.5 font-medium text-slate-700 whitespace-nowrap">{s.workDate}</td>
-                      <td className="py-2.5 font-bold text-slate-900">{s.customerName}</td>
-                      <td className="py-2.5 text-slate-600">{s.location}</td>
-                      <td className="py-2.5 text-slate-600 whitespace-nowrap">
-                        {s.totalTanks} {s.totalTanks === 1 ? 'Tank' : 'Tanks'}
-                      </td>
-                      <td className="py-2.5 font-mono text-slate-600">{s.billNumber}</td>
-                      <td className="py-2.5">
-                        <span
-                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                            s.paymentMode === 'Cash'
-                              ? 'bg-emerald-50 text-emerald-700'
-                              : 'bg-sky-50 text-sky-700'
-                          }`}
-                        >
-                          {s.paymentMode}
-                        </span>
-                      </td>
-                      <td className="py-2.5 text-right font-bold text-slate-900 whitespace-nowrap">
-                        {formatIndianRupees(toRupees(s.finalValuePaise))}
-                      </td>
-                    </tr>
-                  ))}
+                  {recentDisplayedSites.map((s) => {
+                    const savedInvoice = resolveInvoiceForSite(s, invoices);
+                    return (
+                      <tr key={s.id} className="hover:bg-slate-50/50">
+                        <td className="py-2.5 font-medium text-slate-700 whitespace-nowrap tabular-nums">
+                          {formatIsoDateToDisplayDDMMYYYY(s.workDate)}
+                        </td>
+                        <td className="py-2.5 font-bold text-slate-900">{formatCustomerDisplayName(s.customerName, resolveSiteCustomerPrefix(s))}</td>
+                        <td className="py-2.5 text-slate-600">{s.location}</td>
+                        <td className="py-2.5 text-slate-600 whitespace-nowrap">
+                          {s.totalTanks} {s.totalTanks === 1 ? 'Tank' : 'Tanks'}
+                        </td>
+                        <td className="py-2.5 font-mono text-slate-600">{s.billNumber?.trim() || '—'}</td>
+                        <td className="py-2.5">
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${getPaymentModeBadgeClass(
+                              s.paymentMode
+                            )}`}
+                          >
+                            {s.paymentMode}
+                          </span>
+                        </td>
+                        <td className="py-2.5 text-right font-bold text-slate-900 whitespace-nowrap">
+                          {formatIndianRupees(toRupees(s.finalValuePaise))}
+                        </td>
+                        <td className="py-2.5 text-center whitespace-nowrap">
+                          {savedInvoice ? (
+                            <div className="inline-flex items-center justify-center gap-1.5">
+                              <button
+                                type="button"
+                                data-testid={`recent-site-desktop-view-bill-${s.id}`}
+                                onClick={() => setViewingRecentInvoiceId(savedInvoice.invoiceId)}
+                                className="px-2 py-1 rounded-lg bg-sky-50 hover:bg-sky-100 text-sky-700 border border-sky-200 text-[11px] font-bold inline-flex items-center gap-1"
+                              >
+                                <Eye className="w-3 h-3" />
+                                <span>View Bill</span>
+                              </button>
+                              <button
+                                type="button"
+                                data-testid={`recent-site-desktop-whatsapp-bill-${s.id}`}
+                                onClick={() => setSharingWhatsAppInvoiceId(savedInvoice.invoiceId)}
+                                className="px-2 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold inline-flex items-center gap-1"
+                              >
+                                <MessageCircle className="w-3 h-3" />
+                                <span>Send Bill on WhatsApp</span>
+                              </button>
+                            </div>
+                          ) : (
+                            <span className="text-slate-300">—</span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
             </>
           )}
       </div>
+      </>
+      )}
 
-      <FinancialReportPdfModal
-        isOpen={isPdfModalOpen}
-        onClose={() => setIsPdfModalOpen(false)}
-        selectedYear={selectedYear}
-        sites={allSites || sites}
-        accounts={accounts}
+      {isPendingDuesModalOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="View All PENDING AMOUNT"
+          className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-2.5 sm:p-4 overflow-y-auto"
+        >
+          <div className="w-full max-w-3xl max-h-[92dvh] overflow-y-auto rounded-3xl bg-slate-50 p-3 sm:p-5 shadow-2xl border border-slate-200">
+            <PendingDuesScreen
+              sites={effectiveSitePool}
+              deletedSites={deletedSites}
+              invoices={invoices}
+              customers={customers}
+              payments={payments}
+              paymentHistory={paymentHistory}
+              initialCollectTargetKey={pendingModalCollectKey}
+              onRecordPayment={onRecordPayment}
+              onOpenSiteRecord={(siteId, siteYear) => {
+                setIsPendingDuesModalOpen(false);
+                setPendingModalCollectKey(null);
+                onOpenSiteRecord?.(siteId, siteYear);
+              }}
+              onBackToDashboard={() => {
+                setIsPendingDuesModalOpen(false);
+                setPendingModalCollectKey(null);
+              }}
+            />
+          </div>
+        </div>
+      )}
+
+      <InvoicePreviewModal
+        isOpen={activeRecentViewInvoice !== null}
+        onClose={() => setViewingRecentInvoiceId(null)}
+        invoice={activeRecentViewInvoice ? applyBrandingToInvoice(activeRecentViewInvoice, branding) : null}
+        isDraftPreview={false}
+        branding={branding || DEFAULT_BUSINESS_BRANDING}
+        mode="invoice"
+        onOpenSiteRecord={
+          onOpenSiteRecord
+            ? (inv) => {
+                setViewingRecentInvoiceId(null);
+                onOpenSiteRecord(inv.siteId, inv.siteYear);
+              }
+            : undefined
+        }
+      />
+
+      <WhatsAppBillShareModal
+        isOpen={activeWhatsAppShareInvoice !== null}
+        invoice={activeWhatsAppShareInvoice}
         branding={branding}
-        onFetchAccountsForRange={onFetchAccountsForRange}
+        onClose={() => setSharingWhatsAppInvoiceId(null)}
       />
     </div>
   );

@@ -9,14 +9,7 @@
     "build": "tsc -b && vite build",
     "preview": "vite preview",
     "test": "vitest run",
-<<<<<<< HEAD
     "test:watch": "vitest"
-=======
-    "test:watch": "vitest",
-    "test:emulator": "vitest run tests/integration/emulatorIntegration.test.ts --testTimeout=60000",
-    "emulator:exec": "npm run build --prefix functions && firebase emulators:exec --only firestore,auth,functions --project vws-s-8bef5 \"npm run test:emulator\"",
-    "build:rules": "node scripts/build-rules.mjs"
->>>>>>> origin/master
   },
   "dependencies": {
     "@capacitor-community/sqlite": "^6.0.2",
@@ -35,8 +28,7 @@
     "jspdf-autotable": "^5.0.9",
     "lucide-react": "^0.460.0",
     "react": "^18.3.1",
-    "react-dom": "^18.3.1",
-    "react-router-dom": "^6.28.0"
+    "react-dom": "^18.3.1"
   },
   "devDependencies": {
     "@capacitor/cli": "^6.2.3",

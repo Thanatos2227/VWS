@@ -4,8 +4,10 @@ import { App as CapacitorApp } from '@capacitor/app';
 import { StandaloneDatabaseGuard } from './StandaloneDatabaseGuard';
 import { AppLayout, type ActiveTab } from '../layout/AppLayout';
 import { DashboardScreen } from '../dashboard/DashboardScreen';
+import { PendingDuesScreen } from '../dashboard/PendingDuesScreen';
+import { InvoicePreviewModal } from '../billing/InvoicePreviewModal';
 import { SiteListScreen } from '../sites/SiteListScreen';
-import { SiteEntryModal } from '../sites/SiteEntryModal';
+import { SiteEntryModal, type SiteEntrySubmitOptions } from '../sites/SiteEntryModal';
 import { SiteHistoryModal } from '../sites/SiteHistoryModal';
 import { RecycleBinScreen } from '../sites/RecycleBinScreen';
 import { AccountsScreen } from '../accounts/AccountsScreen';
@@ -13,6 +15,7 @@ import { CustomersScreen } from '../customers/CustomersScreen';
 import { BillingScreen } from '../billing/BillingScreen';
 import { BrandingSettingsScreen } from '../billing/BrandingSettingsScreen';
 import { ReportsScreen } from '../reports/ReportsScreen';
+import { DownloadCenterScreen } from '../download/DownloadCenterScreen';
 import { RemindersScreen } from '../reminders/RemindersScreen';
 import { BackupScreen } from '../backup/BackupScreen';
 import { NotificationPanel } from '../notifications/NotificationPanel';
@@ -20,31 +23,60 @@ import { ServiceReminderPopup } from '../notifications/ServiceReminderPopup';
 import {
   createSiteCorrection,
   createSiteEntry,
+  recordPaymentForPendingSite,
   restoreSite,
   softDeleteSite,
   subscribeActiveSites,
   subscribeAllActiveSites,
   subscribeRecycleBin,
+  subscribeSitePendingPayments,
   type SiteFormData
 } from '../../services/siteService';
 import {
   fetchAccountsForDateRange,
   subscribeDailyAccountsForYear
 } from '../../services/accountService';
-import { buildCustomerDirectory, subscribeCustomers } from '../../services/customerService';
-import { subscribeInvoices } from '../../services/invoiceService';
+import {
+  applyCustomerMasterToInvoice,
+  applyCustomerMasterToSite,
+  buildCustomerDirectory,
+  buildCustomerMasterMap,
+  subscribeCustomers
+} from '../../services/customerService';
+import {
+  applyBrandingToInvoice,
+  generateInvoiceForSite,
+  recordPaymentForInvoice,
+  resolveInvoiceForSite,
+  subscribeInvoices,
+  subscribeInvoicePayments
+} from '../../services/invoiceService';
+import {
+  SqliteCustomerRepository,
+  SqliteInvoiceRepository,
+  SqliteSiteRepository
+} from '../../repositories';
+import type { CreateInvoicePaymentInput } from '../../repositories/interfaces';
+import { deduplicatePaymentHistory, type PaymentRecordInput } from '../../utils/dashboardAnalytics';
+import { normalizeInvoiceBillNumber } from '../../utils/invoiceMath';
 import { DEFAULT_BUSINESS_BRANDING, subscribeBusinessBranding } from '../../services/brandingService';
 import {
+  loadLocalNextDueReminderStates,
   loadLocalReminderStates,
+  mergeNextDueReminderStateMaps,
   mergeReminderStateMaps,
+  persistNextDueReminderStatus,
   persistReminderStateUpdates,
+  saveLocalNextDueReminderStates,
   saveLocalReminderStates,
   subscribeCustomReminders,
+  subscribeNextDueReminderStates,
   subscribeServiceReminderStates,
+  type NextDueReminderStateMap,
   type ReminderStateMap
 } from '../../services/reminderService';
+import type { NextDueEntry } from '../../utils/nextDue';
 import { buildActiveServiceReminders } from '../../utils/reminders';
-import { downloadExcelWorkbook } from '../../services/excelService';
 import { getKolkataYear } from '../../utils/kolkataDate';
 import type { DatabaseInitState } from '../../db/sqliteConnection';
 import type { SqliteDriver } from '../../db/types';
@@ -53,6 +85,7 @@ import type {
   CustomerRecord,
   CustomServiceReminderRecord,
   DailyAccountsRecord,
+  InvoicePaymentRecord,
   InvoiceRecord,
   ServiceReminderItem,
   SiteRecord
@@ -80,23 +113,40 @@ const StandaloneWorkspace: React.FC<{ dbState: DatabaseInitState }> = ({ dbState
   const [accounts, setAccounts] = useState<DailyAccountsRecord[]>([]);
   const [customers, setCustomers] = useState<CustomerRecord[]>([]);
   const [invoices, setInvoices] = useState<InvoiceRecord[]>([]);
+  const [invoicePayments, setInvoicePayments] = useState<InvoicePaymentRecord[]>([]);
+  const [sitePendingPayments, setSitePendingPayments] = useState<InvoicePaymentRecord[]>([]);
+  const [justGeneratedInvoice, setJustGeneratedInvoice] = useState<InvoiceRecord | null>(null);
   const [branding, setBranding] = useState<BusinessBrandingConfig>(DEFAULT_BUSINESS_BRANDING);
   const [customReminders, setCustomReminders] = useState<CustomServiceReminderRecord[]>([]);
 
   const [reminderStateMap, setReminderStateMap] = useState<ReminderStateMap>(() =>
     loadLocalReminderStates()
   );
+  const [nextDueReminderStateMap, setNextDueReminderStateMap] = useState<NextDueReminderStateMap>(() =>
+    loadLocalNextDueReminderStates()
+  );
   const [reminderLoading, setReminderLoading] = useState<boolean>(true);
   const [reminderError, setReminderError] = useState<string | null>(null);
   const [isNotificationPanelOpen, setIsNotificationPanelOpen] = useState<boolean>(false);
   const [sessionPopupDismissed, setSessionPopupDismissed] = useState<boolean>(false);
+  const inModalSavedSiteRef = useRef<SiteRecord | null>(null);
+  const [inModalSavedSiteId, setInModalSavedSiteId] = useState<string | null>(null);
 
   const [isSiteModalOpen, setIsSiteModalOpen] = useState<boolean>(false);
   const [editingSite, setEditingSite] = useState<SiteRecord | null>(null);
   const [historySite, setHistorySite] = useState<SiteRecord | null>(null);
   const [highlightedSiteId, setHighlightedSiteId] = useState<string | null>(null);
+  const [selectedCustomerIdForTab, setSelectedCustomerIdForTab] = useState<string | null>(null);
   const [accountsInitialDate, setAccountsInitialDate] = useState<string | undefined>(undefined);
   const [shellError, setShellError] = useState<string | null>(null);
+  const [globalSaveToast, setGlobalSaveToast] = useState<string | null>(null);
+
+  const showGlobalSaveToast = useCallback((message: string) => {
+    setGlobalSaveToast(message);
+    setTimeout(() => {
+      setGlobalSaveToast((prev) => (prev === message ? null : prev));
+    }, 4000);
+  }, []);
 
   const tabHistoryRef = useRef<ActiveTab[]>(['dashboard']);
 
@@ -144,12 +194,24 @@ const StandaloneWorkspace: React.FC<{ dbState: DatabaseInitState }> = ({ dbState
     );
     const unsubCustomers = subscribeCustomers((records) => setCustomers(records));
     const unsubInvoices = subscribeInvoices((records) => setInvoices(records));
+    const unsubPayments = subscribeInvoicePayments((records) => setInvoicePayments(records));
+    const unsubSitePendingPayments = subscribeSitePendingPayments((records) => setSitePendingPayments(records));
     const unsubBranding = subscribeBusinessBranding((cfg) => setBranding(cfg));
     const unsubCustomReminders = subscribeCustomReminders((items) => setCustomReminders(items));
     const unsubReminderStates = subscribeServiceReminderStates((sqlMap) => {
       setReminderStateMap((prev) => {
         const merged = mergeReminderStateMaps(mergeReminderStateMaps(loadLocalReminderStates(), prev), sqlMap);
         saveLocalReminderStates(merged);
+        return merged;
+      });
+    });
+    const unsubNextDueStates = subscribeNextDueReminderStates((sqlMap) => {
+      setNextDueReminderStateMap((prev) => {
+        const merged = mergeNextDueReminderStateMaps(
+          mergeNextDueReminderStateMaps(loadLocalNextDueReminderStates(), prev),
+          sqlMap
+        );
+        saveLocalNextDueReminderStates(merged);
         return merged;
       });
     });
@@ -161,9 +223,12 @@ const StandaloneWorkspace: React.FC<{ dbState: DatabaseInitState }> = ({ dbState
       unsubAllSites();
       unsubCustomers();
       unsubInvoices();
+      unsubPayments();
+      unsubSitePendingPayments();
       unsubBranding();
       unsubCustomReminders();
       unsubReminderStates();
+      unsubNextDueStates();
     };
   }, [selectedYear, reloadEpoch]);
 
@@ -184,6 +249,12 @@ const StandaloneWorkspace: React.FC<{ dbState: DatabaseInitState }> = ({ dbState
         return;
       }
       if (isSiteModalOpen) {
+        const cancelledByChild = !window.dispatchEvent(
+          new CustomEvent('vws-site-modal-back', { cancelable: true })
+        );
+        if (cancelledByChild) {
+          return;
+        }
         setIsSiteModalOpen(false);
         setEditingSite(null);
         return;
@@ -205,14 +276,50 @@ const StandaloneWorkspace: React.FC<{ dbState: DatabaseInitState }> = ({ dbState
     };
   }, [activeTab, historySite, isMenuOpen, isNotificationPanelOpen, isSiteModalOpen]);
 
+  const customerMasterMap = useMemo(() => buildCustomerMasterMap(customers), [customers]);
+
+  const resolvedSites = useMemo(
+    () => sites.map((s) => applyCustomerMasterToSite(s, customerMasterMap)),
+    [sites, customerMasterMap]
+  );
+
+  const resolvedAllSites = useMemo(
+    () => allSites.map((s) => applyCustomerMasterToSite(s, customerMasterMap)),
+    [allSites, customerMasterMap]
+  );
+
+  const resolvedInvoices = useMemo(
+    () => invoices.map((inv) => applyCustomerMasterToInvoice(inv, customerMasterMap)),
+    [invoices, customerMasterMap]
+  );
+
+  const resolvedEditingSite = useMemo(
+    () => (editingSite ? applyCustomerMasterToSite(editingSite, customerMasterMap) : null),
+    [editingSite, customerMasterMap]
+  );
+
+  const resolvedHistorySite = useMemo(
+    () => (historySite ? applyCustomerMasterToSite(historySite, customerMasterMap) : null),
+    [historySite, customerMasterMap]
+  );
+
   const customerDirectory = useMemo(
-    () => buildCustomerDirectory(customers, allSites.length > 0 ? allSites : sites),
-    [customers, allSites, sites]
+    () =>
+      buildCustomerDirectory(
+        customers,
+        resolvedAllSites.length > 0 ? resolvedAllSites : resolvedSites
+      ),
+    [customers, resolvedAllSites, resolvedSites]
   );
 
   const activeReminders = useMemo<ServiceReminderItem[]>(
-    () => buildActiveServiceReminders(allSites, reminderStateMap, new Date()),
-    [allSites, reminderStateMap]
+    () =>
+      buildActiveServiceReminders(resolvedAllSites, reminderStateMap, new Date()).map((item) => ({
+        ...item,
+        customerName: item.site.customerName,
+        contactNumber: item.site.contactNumber
+      })),
+    [resolvedAllSites, reminderStateMap]
   );
 
   const unreadReminderCount = useMemo(
@@ -254,22 +361,140 @@ const StandaloneWorkspace: React.FC<{ dbState: DatabaseInitState }> = ({ dbState
   };
 
   const handleOpenNewSiteModal = () => {
+    inModalSavedSiteRef.current = null;
+    setInModalSavedSiteId(null);
     setEditingSite(null);
     setIsSiteModalOpen(true);
   };
 
   const handleEditSite = (site: SiteRecord) => {
+    inModalSavedSiteRef.current = null;
+    setInModalSavedSiteId(null);
     setEditingSite(site);
     setIsSiteModalOpen(true);
   };
 
-  const handleSiteSubmit = async (formData: SiteFormData) => {
-    if (editingSite) {
-      await createSiteCorrection(editingSite, formData);
+  const combinedPaymentHistory = useMemo(
+    () => deduplicatePaymentHistory([...invoicePayments, ...sitePendingPayments]),
+    [invoicePayments, sitePendingPayments]
+  );
+
+  const paymentInputsForAnalytics = useMemo<PaymentRecordInput[]>(
+    () =>
+      combinedPaymentHistory
+        .filter((p) => !p.isDeleted)
+        .map((p) => ({
+          paymentId: p.paymentId,
+          invoiceId: p.invoiceId,
+          stableSiteId: p.stableSiteId,
+          amountPaise: p.amountPaise,
+          allocation: 'INCLUDED_IN_SNAPSHOT'
+        })),
+    [combinedPaymentHistory]
+  );
+
+  const syncAuthoritativeBillingAndSitesFromSqlite = useCallback(async () => {
+    const siteRepo = new SqliteSiteRepository();
+    const invRepo = new SqliteInvoiceRepository();
+    const custRepo = new SqliteCustomerRepository();
+    const [yearSites, allActiveSites, custRows, invRows, payRows, sitePendingRows] = await Promise.all([
+      siteRepo.listActiveSitesByYear(selectedYear),
+      siteRepo.listAllActiveSites(),
+      custRepo.listCustomers(),
+      invRepo.listInvoices(),
+      invRepo.listInvoicePayments(),
+      siteRepo.listSitePendingPayments()
+    ]);
+    setSites(yearSites);
+    setAllSites(allActiveSites);
+    setCustomers(custRows);
+    setInvoices(invRows);
+    setInvoicePayments(payRows);
+    setSitePendingPayments(sitePendingRows);
+  }, [selectedYear]);
+
+  const handleRecordPayment = async (input: CreateInvoicePaymentInput & { siteId?: string }) => {
+    if (input.invoiceId) {
+      await recordPaymentForInvoice(input);
+    } else if (input.siteId) {
+      await recordPaymentForPendingSite({
+        siteId: input.siteId,
+        paymentDate: input.paymentDate,
+        paymentMode: input.paymentMode,
+        amountPaise: input.amountPaise,
+        notes: input.notes,
+        idempotencyKey: input.idempotencyKey
+      });
     } else {
-      await createSiteEntry(formData);
+      await recordPaymentForInvoice(input);
     }
+    await syncAuthoritativeBillingAndSitesFromSqlite();
     triggerReloadAll();
+  };
+
+  const handleSiteSubmit = async (
+    formData: SiteFormData,
+    options?: SiteEntrySubmitOptions
+  ): Promise<{ invoice?: InvoiceRecord }> => {
+    const existingTargetSite = editingSite || inModalSavedSiteRef.current;
+    const invRepo = new SqliteInvoiceRepository();
+    let generatedInvoice: InvoiceRecord | undefined;
+
+    if (existingTargetSite) {
+      if (options?.fromPreview) {
+        const alreadyBilled =
+          resolveInvoiceForSite(existingTargetSite, invoices) ||
+          (await invRepo.getInvoiceBySiteId(existingTargetSite.originalRecordId || existingTargetSite.id));
+        if (alreadyBilled) {
+          throw new Error(
+            `Duplicate invoice prevented: site already has generated Service Bill #${alreadyBilled.invoiceNumber}.`
+          );
+        }
+      }
+      const updatedSite = await createSiteCorrection(existingTargetSite, formData);
+      inModalSavedSiteRef.current = updatedSite;
+      setInModalSavedSiteId(updatedSite.id);
+      if (options?.fromPreview) {
+        const gen = await generateInvoiceForSite(updatedSite, {
+          initialPaidPaise: options.initialPaidPaise,
+          initialPaymentDate: formData.workDate,
+          initialPaymentMode: formData.paymentMode
+        });
+        generatedInvoice = gen.invoice;
+        setJustGeneratedInvoice(gen.invoice);
+      }
+    } else {
+      const normalizedBillNo = normalizeInvoiceBillNumber(formData.billNumber || '');
+      if (options?.fromPreview && normalizedBillNo) {
+        const conflictingInvoice = invoices.find(
+          (inv) =>
+            !inv.isDeleted &&
+            normalizeInvoiceBillNumber(inv.invoiceNumber) === normalizedBillNo
+        );
+        if (conflictingInvoice) {
+          throw new Error(
+            `Duplicate invoice number prevented: bill number #${String(formData.billNumber || '').trim()} is already used by another invoice.`
+          );
+        }
+      }
+
+      const createdSite = await createSiteEntry(formData);
+      inModalSavedSiteRef.current = createdSite;
+      setInModalSavedSiteId(createdSite.id);
+      if (options?.fromPreview) {
+        const gen = await generateInvoiceForSite(createdSite, {
+          initialPaidPaise: options.initialPaidPaise,
+          initialPaymentDate: formData.workDate,
+          initialPaymentMode: formData.paymentMode
+        });
+        generatedInvoice = gen.invoice;
+        setJustGeneratedInvoice(gen.invoice);
+      }
+    }
+
+    await syncAuthoritativeBillingAndSitesFromSqlite();
+    triggerReloadAll();
+    return { invoice: generatedInvoice };
   };
 
   const handleDeleteSite = async (siteId: string) => {
@@ -282,16 +507,36 @@ const StandaloneWorkspace: React.FC<{ dbState: DatabaseInitState }> = ({ dbState
     triggerReloadAll();
   };
 
-  const handleDownloadMasterExcel = async () => {
-    try {
-      await downloadExcelWorkbook({
-        calendarYears: [selectedYear],
-        sitesByYear: { [selectedYear]: sites },
-        accountsByYear: { [selectedYear]: accounts }
-      });
-    } catch (err) {
-      setShellError(err instanceof Error ? err.message : 'Failed to export Excel workbook.');
-    }
+  const handleToggleNextDueReminderSent = (entry: NextDueEntry) => {
+    const nextStatus = entry.isReminderSent ? 'PENDING' : 'REMINDER_SENT';
+    const nowIso = new Date().toISOString();
+    setNextDueReminderStateMap((prev) => {
+      const next: NextDueReminderStateMap = {
+        ...prev,
+        [entry.dueEventKey]: {
+          ...prev[entry.dueEventKey],
+          dueEventKey: entry.dueEventKey,
+          customerId: entry.customerId ?? null,
+          siteId: entry.stableSiteId,
+          serviceCycle: entry.serviceCycle,
+          lastServiceDate: entry.lastCompletedServiceDate,
+          nextDueDate: entry.nextDueDate,
+          reminderStatus: nextStatus,
+          reminderSentAt: nextStatus === 'REMINDER_SENT' ? nowIso : null
+        }
+      };
+      saveLocalNextDueReminderStates(next);
+      return next;
+    });
+    void persistNextDueReminderStatus({
+      dueEventKey: entry.dueEventKey,
+      customerId: entry.customerId ?? null,
+      siteId: entry.stableSiteId,
+      serviceCycle: entry.serviceCycle,
+      lastServiceDate: entry.lastCompletedServiceDate,
+      nextDueDate: entry.nextDueDate,
+      reminderStatus: nextStatus
+    });
   };
 
   const openSiteRecord = (siteId: string, siteYear: number) => {
@@ -324,27 +569,54 @@ const StandaloneWorkspace: React.FC<{ dbState: DatabaseInitState }> = ({ dbState
       {activeTab === 'dashboard' && (
         <DashboardScreen
           selectedYear={selectedYear}
-          sites={sites}
-          allSites={allSites}
+          sites={resolvedSites}
+          allSites={resolvedAllSites}
+          deletedSites={recycleBinSites}
           accounts={accounts}
-          invoices={invoices}
-          customerCount={customers.length}
+          invoices={resolvedInvoices}
+          payments={paymentInputsForAnalytics}
+          paymentHistory={combinedPaymentHistory}
+          customers={customers}
           branding={branding}
+          customerCount={customers.length}
+          nextDueReminderStates={nextDueReminderStateMap}
+          onToggleNextDueReminderSent={handleToggleNextDueReminderSent}
+          onOpenPendingDues={() => navigateToTab('pending-dues')}
+          onRecordPayment={handleRecordPayment}
+          onOpenSiteRecord={openSiteRecord}
+          onOpenCustomerProfile={(customerId) => {
+            setSelectedCustomerIdForTab(customerId);
+            navigateToTab('customers');
+          }}
           onFetchAccountsForRange={fetchAccountsForDateRange}
           onOpenNewSiteModal={handleOpenNewSiteModal}
           onOpenAccountsEntry={(date) => {
             setAccountsInitialDate(date);
             navigateToTab('accounts');
           }}
-          onDownloadExcel={() => void handleDownloadMasterExcel()}
           onNavigateToTab={navigateToTab}
+        />
+      )}
+
+      {activeTab === 'pending-dues' && (
+        <PendingDuesScreen
+          sites={resolvedAllSites.length > 0 ? resolvedAllSites : resolvedSites}
+          deletedSites={recycleBinSites}
+          invoices={resolvedInvoices}
+          customers={customers}
+          payments={paymentInputsForAnalytics}
+          paymentHistory={combinedPaymentHistory}
+          onRecordPayment={handleRecordPayment}
+          onOpenSiteRecord={openSiteRecord}
+          onBackToDashboard={() => navigateToTab('dashboard')}
         />
       )}
 
       {activeTab === 'sites' && (
         <SiteListScreen
           selectedYear={selectedYear}
-          sites={sites}
+          sites={resolvedSites}
+          allSites={resolvedAllSites}
           branding={branding}
           highlightedSiteId={highlightedSiteId}
           onClearHighlight={() => setHighlightedSiteId(null)}
@@ -352,14 +624,19 @@ const StandaloneWorkspace: React.FC<{ dbState: DatabaseInitState }> = ({ dbState
           onEditSite={handleEditSite}
           onViewHistory={(site) => setHistorySite(site)}
           onDeleteSite={handleDeleteSite}
+          onOpenRecycleBin={() => navigateToTab('recycle-bin')}
+          onOpenCustomers={() => navigateToTab('customers')}
+          onOpenBackup={() => navigateToTab('backup')}
         />
       )}
 
       {activeTab === 'customers' && (
         <CustomersScreen
           customers={customers}
-          sites={allSites.length > 0 ? allSites : sites}
-          invoices={invoices}
+          sites={resolvedAllSites.length > 0 ? resolvedAllSites : resolvedSites}
+          invoices={resolvedInvoices}
+          paymentHistory={combinedPaymentHistory}
+          initialSelectedCustomerId={selectedCustomerIdForTab}
           onOpenSiteRecord={openSiteRecord}
           onOpenBillingForCustomer={() => navigateToTab('billing')}
         />
@@ -367,10 +644,12 @@ const StandaloneWorkspace: React.FC<{ dbState: DatabaseInitState }> = ({ dbState
 
       {activeTab === 'billing' && (
         <BillingScreen
-          sites={allSites.length > 0 ? allSites : sites}
-          invoices={invoices}
+          sites={resolvedAllSites.length > 0 ? resolvedAllSites : resolvedSites}
+          invoices={resolvedInvoices}
           customerDirectory={customerDirectory}
+          paymentHistory={combinedPaymentHistory}
           branding={branding}
+          onRecordPayment={handleRecordPayment}
           onOpenSiteRecord={openSiteRecord}
           onOpenBrandingSettings={() => navigateToTab('branding-settings')}
         />
@@ -380,20 +659,32 @@ const StandaloneWorkspace: React.FC<{ dbState: DatabaseInitState }> = ({ dbState
         <AccountsScreen
           selectedYear={selectedYear}
           accounts={accounts}
+          paymentHistory={combinedPaymentHistory}
           branding={branding}
           initialSelectedDate={accountsInitialDate}
+          onYearChange={setSelectedYear}
         />
       )}
 
       {activeTab === 'reports' && (
         <ReportsScreen
           selectedYear={selectedYear}
-          sites={sites}
-          allSites={allSites.length > 0 ? allSites : sites}
+          sites={resolvedSites}
+          allSites={resolvedAllSites.length > 0 ? resolvedAllSites : resolvedSites}
           accounts={accounts}
           customers={customers}
-          invoices={invoices}
+          invoices={resolvedInvoices}
           branding={branding}
+        />
+      )}
+
+      {activeTab === 'download' && (
+        <DownloadCenterScreen
+          selectedYear={selectedYear}
+          sites={resolvedAllSites.length > 0 ? resolvedAllSites : resolvedSites}
+          accounts={accounts}
+          branding={branding}
+          onFetchAccountsForRange={fetchAccountsForDateRange}
         />
       )}
 
@@ -428,18 +719,44 @@ const StandaloneWorkspace: React.FC<{ dbState: DatabaseInitState }> = ({ dbState
       <SiteEntryModal
         isOpen={isSiteModalOpen}
         onClose={() => {
+          inModalSavedSiteRef.current = null;
+          setInModalSavedSiteId(null);
           setIsSiteModalOpen(false);
           setEditingSite(null);
         }}
         onSubmit={handleSiteSubmit}
-        existingRecord={editingSite}
+        onSaveSuccess={showGlobalSaveToast}
+        existingRecord={resolvedEditingSite}
+        existingInvoice={
+          resolveInvoiceForSite(
+            resolvedEditingSite ||
+              (inModalSavedSiteId
+                ? resolvedAllSites.find((s) => s.id === inModalSavedSiteId) || inModalSavedSiteRef.current
+                : null),
+            resolvedInvoices
+          )
+        }
         customerDirectory={customerDirectory}
+        branding={branding}
       />
 
       <SiteHistoryModal
-        isOpen={historySite !== null}
+        isOpen={resolvedHistorySite !== null}
         onClose={() => setHistorySite(null)}
-        site={historySite}
+        site={resolvedHistorySite}
+      />
+
+      <InvoicePreviewModal
+        isOpen={justGeneratedInvoice !== null}
+        onClose={() => setJustGeneratedInvoice(null)}
+        invoice={justGeneratedInvoice ? applyBrandingToInvoice(justGeneratedInvoice, branding) : null}
+        isDraftPreview={false}
+        branding={branding}
+        mode="invoice"
+        onOpenSiteRecord={(inv) => {
+          setJustGeneratedInvoice(null);
+          openSiteRecord(inv.siteId, inv.siteYear);
+        }}
       />
 
       <NotificationPanel
@@ -477,6 +794,16 @@ const StandaloneWorkspace: React.FC<{ dbState: DatabaseInitState }> = ({ dbState
           openSiteRecord(item.siteId, item.siteYear);
         }}
       />
+
+      {globalSaveToast && (
+        <div
+          role="status"
+          data-testid="global-saved-toast"
+          className="fixed bottom-5 right-5 z-[90] px-4 py-2.5 rounded-xl bg-emerald-700 text-white text-xs font-bold shadow-lg"
+        >
+          {globalSaveToast}
+        </div>
+      )}
     </AppLayout>
   );
 };

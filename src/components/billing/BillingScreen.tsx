@@ -1,34 +1,37 @@
 import React, { useMemo, useState } from 'react';
+import { COLLECTION_PAYMENT_MODES } from '../../constants/app';
+import type { CreateInvoicePaymentInput } from '../../repositories/interfaces';
 import {
   BusinessBrandingConfig,
+  InvoicePaymentRecord,
   InvoiceRecord,
+  PaymentMode,
   SiteRecord
 } from '../../types/database';
-import {
-  buildInvoicePreviewFromSite,
-  buildStableInvoiceId,
-  generateInvoiceForSite
-} from '../../services/invoiceService';
+import { applyBrandingToInvoice, recordPaymentForInvoice } from '../../services/invoiceService';
 import { CustomerDirectoryEntry } from '../../services/customerService';
+import { formatCustomerDisplayName, normalizeCustomerPrefix } from '../../utils/customerPrefix';
 import { downloadInvoicePdf } from '../../services/pdfService';
-import { describeFileSaveOutcome } from '../../utils/fileDownloader';
-import { formatIndianRupees, toRupees } from '../../utils/money';
+import { loadPreferredInvoiceLayout, loadPreferredThermalPaperSize } from '../../utils/thermalPrint';
+import { describeFileSaveOutcome, describeShareOutcome } from '../../utils/fileDownloader';
+import { formatIsoDateToDisplayDDMMYYYY, getKolkataDateString } from '../../utils/kolkataDate';
+import { formatIndianRupees, toPaise, toRupees } from '../../utils/money';
+import { resolveInvoiceItemDetailsType } from '../../utils/invoiceMath';
 import { InvoicePreviewModal } from './InvoicePreviewModal';
 import {
   Receipt,
   Search,
   Eye,
   Download,
+  Share2,
   Loader2,
   Building2,
-  FilePlus2,
   CheckCircle2,
   Settings,
   AlertTriangle,
-  Copy,
-  Check,
   UserCheck,
   History,
+  Plus,
   X
 } from 'lucide-react';
 
@@ -36,7 +39,9 @@ interface BillingScreenProps {
   sites: SiteRecord[];
   invoices: InvoiceRecord[];
   customerDirectory?: CustomerDirectoryEntry[];
+  paymentHistory?: InvoicePaymentRecord[];
   branding: BusinessBrandingConfig;
+  onRecordPayment?: (input: CreateInvoicePaymentInput) => Promise<void>;
   onOpenSiteRecord: (siteId: string, siteYear: number) => void;
   onOpenBrandingSettings: () => void;
 }
@@ -45,32 +50,36 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({
   sites,
   invoices,
   customerDirectory = [],
+  paymentHistory = [],
   branding,
+  onRecordPayment,
   onOpenSiteRecord,
   onOpenBrandingSettings
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
-  const [viewMode, setViewMode] = useState<'generated' | 'unbilled'>('generated');
   const [selectedCustomerId, setSelectedCustomerId] = useState<string | null>(null);
-  const [copiedCustomerId, setCopiedCustomerId] = useState<string | null>(null);
   const [previewInvoice, setPreviewInvoice] = useState<InvoiceRecord | null>(null);
-  const [previewSite, setPreviewSite] = useState<SiteRecord | null>(null);
-  const [isDraftPreview, setIsDraftPreview] = useState(false);
+  const [paymentModalInvoice, setPaymentModalInvoice] = useState<InvoiceRecord | null>(null);
+  const [payAmount, setPayAmount] = useState<string>('');
+  const [payDate, setPayDate] = useState<string>(() => getKolkataDateString());
+  const [payMode, setPayMode] = useState<PaymentMode>('GPay');
+  const [payNotes, setPayNotes] = useState<string>('');
+  const [savingPay, setSavingPay] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionSuccess, setActionSuccess] = useState<string | null>(null);
   const [downloadingInvoiceId, setDownloadingInvoiceId] = useState<string | null>(null);
+  const [sharingInvoiceId, setSharingInvoiceId] = useState<string | null>(null);
 
-  const handleCopyCustomerId = async (custId: string) => {
-    try {
-      if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(custId);
-      }
-      setCopiedCustomerId(custId);
-      setTimeout(() => setCopiedCustomerId((prev) => (prev === custId ? null : prev)), 2000);
-    } catch {
-      // Ignore clipboard failures in restricted environments
+  const paymentsByInvoiceId = useMemo(() => {
+    const map = new Map<string, InvoicePaymentRecord[]>();
+    for (const p of paymentHistory) {
+      if (p.isDeleted) continue;
+      const list = map.get(p.invoiceId) || [];
+      list.push(p);
+      map.set(p.invoiceId, list);
     }
-  };
+    return map;
+  }, [paymentHistory]);
 
   const activeSites = useMemo(
     () => sites.filter((s) => s.isLatestValidVersion && !s.isDeleted),
@@ -87,17 +96,48 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({
     return map;
   }, [invoices]);
 
-  const unbilledSites = useMemo(
-    () =>
-      activeSites
-        .filter((s) => !invoiceByStableSiteId.has(s.originalRecordId || s.id))
-        .sort((a, b) => b.workDate.localeCompare(a.workDate)),
-    [activeSites, invoiceByStableSiteId]
-  );
+  const sitePrefixByStableId = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const s of sites) {
+      if (s.isDeleted) continue;
+      const p = normalizeCustomerPrefix(s.customerPrefix);
+      if (p) {
+        map.set(s.id, p);
+        if (s.originalRecordId) map.set(s.originalRecordId, p);
+      }
+    }
+    return map;
+  }, [sites]);
+
+  const customerPrefixByCustomerId = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const c of customerDirectory) {
+      const p = normalizeCustomerPrefix(c.customerPrefix);
+      if (c.customerId && p) map.set(c.customerId, p);
+    }
+    return map;
+  }, [customerDirectory]);
+
+  const resolveInvoiceWithPrefix = useMemo(() => {
+    return (inv: InvoiceRecord): InvoiceRecord => {
+      const ownPrefix = normalizeCustomerPrefix(inv.customerPrefix);
+      const sitePrefix = normalizeCustomerPrefix(
+        sitePrefixByStableId.get(inv.siteId) || sitePrefixByStableId.get(inv.stableSiteId)
+      );
+      const custPrefix = inv.customerId
+        ? normalizeCustomerPrefix(customerPrefixByCustomerId.get(inv.customerId))
+        : '';
+      const resolvedPrefix = ownPrefix || sitePrefix || custPrefix;
+      if (!resolvedPrefix || resolvedPrefix === ownPrefix) {
+        return ownPrefix === (inv.customerPrefix || '') ? inv : { ...inv, customerPrefix: ownPrefix };
+      }
+      return { ...inv, customerPrefix: resolvedPrefix };
+    };
+  }, [sitePrefixByStableId, customerPrefixByCustomerId]);
 
   const activeInvoices = useMemo(
-    () => invoices.filter((inv) => !inv.isDeleted),
-    [invoices]
+    () => invoices.filter((inv) => !inv.isDeleted).map(resolveInvoiceWithPrefix),
+    [invoices, resolveInvoiceWithPrefix]
   );
 
   const filteredInvoices = useMemo(() => {
@@ -105,8 +145,8 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({
     return activeInvoices.filter((inv) => {
       if (!q) return true;
       return (
-        (inv.customerId || '').toLowerCase().includes(q) ||
         inv.invoiceNumber.toLowerCase().includes(q) ||
+        formatCustomerDisplayName(inv.customerName, inv.customerPrefix).toLowerCase().includes(q) ||
         inv.customerName.toLowerCase().includes(q) ||
         inv.invoiceDate.toLowerCase().includes(q) ||
         inv.customerLocation.toLowerCase().includes(q) ||
@@ -115,28 +155,13 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({
     });
   }, [activeInvoices, searchQuery]);
 
-  const filteredUnbilledSites = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    return unbilledSites.filter((s) => {
-      if (!q) return true;
-      return (
-        (s.customerId || '').toLowerCase().includes(q) ||
-        s.billNumber.toLowerCase().includes(q) ||
-        s.customerName.toLowerCase().includes(q) ||
-        s.workDate.toLowerCase().includes(q) ||
-        s.location.toLowerCase().includes(q) ||
-        (s.contactNumber || '').toLowerCase().includes(q)
-      );
-    });
-  }, [unbilledSites, searchQuery]);
-
   const matchingDirectoryCustomers = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     if (!q || customerDirectory.length === 0) return [];
     return customerDirectory
       .filter(
         (c) =>
-          c.customerId.toLowerCase().includes(q) ||
+          formatCustomerDisplayName(c.customerName, c.customerPrefix).toLowerCase().includes(q) ||
           c.customerName.toLowerCase().includes(q) ||
           c.contactNumber.toLowerCase().includes(q)
       )
@@ -157,61 +182,88 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({
 
   const selectedCustomerInvoices = useMemo(() => {
     if (!selectedCustomerId) return [];
-    return invoices
-      .filter((inv) => !inv.isDeleted && inv.customerId === selectedCustomerId)
+    return activeInvoices
+      .filter((inv) => inv.customerId === selectedCustomerId)
       .sort((a, b) => b.invoiceDate.localeCompare(a.invoiceDate));
-  }, [selectedCustomerId, invoices]);
-
-  const handleOpenDraftPreview = (site: SiteRecord) => {
-    setActionError(null);
-    const existing = invoiceByStableSiteId.get(site.originalRecordId || site.id);
-    if (existing) {
-      setPreviewSite(null);
-      setPreviewInvoice(existing);
-      setIsDraftPreview(false);
-      return;
-    }
-    const draft = buildInvoicePreviewFromSite(site, branding);
-    setPreviewSite(site);
-    setPreviewInvoice(draft);
-    setIsDraftPreview(true);
-  };
+  }, [selectedCustomerId, activeInvoices]);
 
   const handleOpenGeneratedInvoice = (inv: InvoiceRecord) => {
     setActionError(null);
-    setPreviewSite(null);
-    setPreviewInvoice(inv);
-    setIsDraftPreview(false);
+    setPreviewInvoice(resolveInvoiceWithPrefix(inv));
   };
 
-  const handleCommitInvoice = async () => {
-    if (!previewSite) return;
+  const handleOpenPaymentsModal = (inv: InvoiceRecord) => {
+    const remainingPaise = Math.max(0, (inv.totalPaise || 0) - (inv.paidPaise || 0));
     setActionError(null);
-    const res = await generateInvoiceForSite(previewSite);
-    setActionSuccess(`Invoice #${res.invoiceNumber} generated and saved.`);
-    setTimeout(() => setActionSuccess(null), 4000);
-    setIsDraftPreview(false);
-    setPreviewSite(null);
-    setPreviewInvoice(
-      res.invoice ||
-        (previewInvoice
-          ? {
-              ...previewInvoice,
-              invoiceId: res.invoiceId || buildStableInvoiceId(previewSite),
-              invoiceNumber: res.invoiceNumber
-            }
-          : null)
-    );
-    setViewMode('generated');
+    setPaymentModalInvoice(inv);
+    setPayAmount(remainingPaise > 0 ? String(toRupees(remainingPaise)) : '');
+    setPayDate(getKolkataDateString());
+    setPayMode('Cash');
+    setPayNotes('');
   };
+
+  const handleSubmitPayment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!paymentModalInvoice || savingPay) return;
+    setActionError(null);
+    const remainingPaise = Math.max(
+      0,
+      (paymentModalInvoice.totalPaise || 0) - (paymentModalInvoice.paidPaise || 0)
+    );
+    const parsedRupees = Number(payAmount);
+    const amountPaise = Number.isFinite(parsedRupees) ? toPaise(parsedRupees) : 0;
+    if (amountPaise <= 0) {
+      setActionError('Payment amount must be greater than ₹0.');
+      return;
+    }
+    if (amountPaise > remainingPaise) {
+      setActionError(
+        `Overpayment prevented: remaining balance is ${formatIndianRupees(toRupees(remainingPaise))}.`
+      );
+      return;
+    }
+
+    setSavingPay(true);
+    try {
+      const payload: CreateInvoicePaymentInput = {
+        invoiceId: paymentModalInvoice.invoiceId,
+        paymentDate: payDate,
+        paymentMode: payMode,
+        amountPaise,
+        notes: payNotes.trim() || undefined,
+        idempotencyKey: `bill_pay_${paymentModalInvoice.invoiceId}_${Date.now().toString(36)}`
+      };
+      if (onRecordPayment) {
+        await onRecordPayment(payload);
+      } else {
+        await recordPaymentForInvoice(payload);
+      }
+      setActionSuccess(
+        `Recorded ${formatIndianRupees(toRupees(amountPaise))} via ${payMode} for Receipt #${
+          paymentModalInvoice.invoiceNumber
+        }.`
+      );
+      setPaymentModalInvoice(null);
+    } catch (err: unknown) {
+      setActionError(err instanceof Error ? err.message : 'Failed to record payment.');
+    } finally {
+      setSavingPay(false);
+    }
+  };
+
+  const withEffectiveFranchise = (inv: InvoiceRecord): InvoiceRecord =>
+    applyBrandingToInvoice(resolveInvoiceWithPrefix(inv), branding);
 
   const handleDownloadDirect = async (inv: InvoiceRecord) => {
-    if (downloadingInvoiceId) return;
+    if (downloadingInvoiceId || sharingInvoiceId) return;
     setActionError(null);
     setActionSuccess(null);
     setDownloadingInvoiceId(inv.invoiceId);
     try {
-      const saveRes = await downloadInvoicePdf(inv);
+      const saveRes = await downloadInvoicePdf(withEffectiveFranchise(inv), {
+        layout: loadPreferredInvoiceLayout(),
+        paperSize: loadPreferredThermalPaperSize()
+      });
       setActionSuccess(describeFileSaveOutcome(saveRes));
       setTimeout(() => setActionSuccess(null), 5000);
     } catch (err) {
@@ -221,21 +273,44 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({
     }
   };
 
+  const handleShareDirect = async (inv: InvoiceRecord) => {
+    if (downloadingInvoiceId || sharingInvoiceId) return;
+    setActionError(null);
+    setActionSuccess(null);
+    setSharingInvoiceId(inv.invoiceId);
+    try {
+      const saveRes = await downloadInvoicePdf(withEffectiveFranchise(inv), {
+        layout: loadPreferredInvoiceLayout(),
+        paperSize: loadPreferredThermalPaperSize(),
+        shareAfterSave: true,
+        shareTitle: `VWS Service Bill #${inv.invoiceNumber}`
+      });
+      const outcome = describeShareOutcome(saveRes);
+      if (outcome.ok) {
+        setActionSuccess(outcome.message);
+        setTimeout(() => setActionSuccess(null), 5000);
+      } else {
+        setActionError(outcome.message);
+      }
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Failed to share PDF.');
+    } finally {
+      setSharingInvoiceId(null);
+    }
+  };
+
   return (
     <div className="space-y-3.5 sm:space-y-5 min-w-0">
       <div className="bg-white rounded-2xl sm:rounded-3xl p-3.5 sm:p-5 border border-slate-200 shadow-sm flex flex-col md:flex-row items-start md:items-center justify-between gap-3 sm:gap-4">
         <div className="w-full md:w-auto min-w-0">
           <div className="flex items-center gap-2 min-w-0">
-            <div className="w-8 h-8 shrink-0 rounded-lg bg-sky-100 text-sky-700 flex items-center justify-center font-bold">
+            <div className="w-8 h-8 shrink-0 rounded-lg bg-orange-100 text-orange-700 flex items-center justify-center font-bold">
               <Receipt className="w-4 h-4" />
             </div>
             <h1 className="text-base sm:text-xl font-black text-slate-900 leading-snug break-words min-w-0">
-              Billing Session &amp; Invoice Generator
+              Bill
             </h1>
           </div>
-          <p className="text-[11px] sm:text-xs text-slate-500 mt-1 break-words">
-            Generate official invoices from Site Details using physical bill-book numbers • {activeInvoices.length} Generated • {unbilledSites.length} Ready to Bill
-          </p>
         </div>
 
         <button
@@ -268,36 +343,15 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({
             <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
             <input
               type="text"
-              placeholder="Search by Customer ID (VWS-CUS-...), invoice no., customer name, or date..."
+              placeholder="Search receipt no., customer name, location, or date..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               className="w-full pl-9 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs sm:text-sm focus:bg-white focus:border-sky-500 outline-none font-medium"
             />
           </div>
 
-          <div className="grid grid-cols-2 gap-1 bg-slate-100 p-1 rounded-xl w-full sm:w-auto shrink-0">
-            <button
-              type="button"
-              onClick={() => setViewMode('generated')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors whitespace-nowrap ${
-                viewMode === 'generated'
-                  ? 'bg-white text-slate-900 shadow-sm'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              Generated Bills ({filteredInvoices.length})
-            </button>
-            <button
-              type="button"
-              onClick={() => setViewMode('unbilled')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors whitespace-nowrap ${
-                viewMode === 'unbilled'
-                  ? 'bg-white text-slate-900 shadow-sm'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              Create from Site ({filteredUnbilledSites.length})
-            </button>
+          <div className="px-3 py-1.5 rounded-xl bg-slate-100 text-xs font-bold text-slate-800 whitespace-nowrap shrink-0">
+            Generated Bills ({filteredInvoices.length})
           </div>
         </div>
 
@@ -312,7 +366,7 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({
                 type="button"
                 onClick={() => {
                   setSelectedCustomerId(cust.customerId);
-                  setSearchQuery(cust.customerId);
+                  setSearchQuery(cust.customerName);
                 }}
                 className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-colors inline-flex items-center gap-1.5 ${
                   selectedCustomerId === cust.customerId
@@ -321,8 +375,7 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({
                 }`}
               >
                 <UserCheck className="w-3 h-3 shrink-0" />
-                <span className="font-mono">{cust.customerId}</span>
-                <span className="truncate max-w-[140px]">• {cust.customerName}</span>
+                <span className="truncate max-w-[160px]">{formatCustomerDisplayName(cust.customerName, cust.customerPrefix)}</span>
               </button>
             ))}
           </div>
@@ -333,31 +386,8 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({
         <div className="bg-sky-50/70 border border-sky-200 rounded-2xl p-3.5 sm:p-4 space-y-3">
           <div className="flex flex-wrap items-start justify-between gap-2">
             <div className="space-y-0.5 min-w-0">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="font-mono text-xs font-black px-2 py-0.5 rounded bg-sky-600 text-white">
-                  {selectedCustomer.customerId}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => handleCopyCustomerId(selectedCustomer.customerId)}
-                  aria-label={`Copy Customer ID ${selectedCustomer.customerId}`}
-                  className="px-2 py-0.5 rounded bg-white border border-sky-200 text-[11px] font-bold text-sky-800 hover:bg-sky-100 inline-flex items-center gap-1"
-                >
-                  {copiedCustomerId === selectedCustomer.customerId ? (
-                    <>
-                      <Check className="w-3 h-3 text-emerald-600" />
-                      <span>Copied</span>
-                    </>
-                  ) : (
-                    <>
-                      <Copy className="w-3 h-3" />
-                      <span>Copy ID</span>
-                    </>
-                  )}
-                </button>
-              </div>
               <div className="text-sm sm:text-base font-black text-slate-900">
-                {selectedCustomer.customerName}
+                {formatCustomerDisplayName(selectedCustomer.customerName, selectedCustomer.customerPrefix)}
               </div>
               <div className="text-xs text-slate-600">
                 Mobile: <strong>{selectedCustomer.contactNumber || 'N/A'}</strong> •{' '}
@@ -392,7 +422,8 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({
                       <div className="min-w-0">
                         <div className="font-bold text-slate-800 truncate">{s.location}</div>
                         <div className="text-[11px] text-slate-500">
-                          {s.workDate} • Bill Book #{s.billNumber} •{' '}
+                          {s.workDate}
+                          {s.billNumber?.trim() ? ` • Bill Book #${s.billNumber}` : ''} •{' '}
                           {formatIndianRupees(toRupees(s.finalValuePaise))}
                         </div>
                       </div>
@@ -407,10 +438,10 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({
                       ) : (
                         <button
                           type="button"
-                          onClick={() => handleOpenDraftPreview(s)}
-                          className="px-2.5 py-1 bg-sky-600 hover:bg-sky-700 text-white font-bold rounded-lg text-[11px] shrink-0"
+                          onClick={() => onOpenSiteRecord(s.id, s.calendarYear || s.year)}
+                          className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-lg text-[11px] shrink-0"
                         >
-                          Create Bill
+                          Open Site
                         </button>
                       )}
                     </div>
@@ -435,7 +466,7 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({
               </div>
               {selectedCustomerInvoices.length === 0 ? (
                 <div className="text-[11px] text-slate-500 py-3">
-                  No invoices generated yet for {selectedCustomer.customerId}.
+                  No invoices generated yet.
                 </div>
               ) : (
                 <div className="space-y-1.5 max-h-48 overflow-y-auto">
@@ -446,7 +477,7 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({
                     >
                       <div className="min-w-0">
                         <div className="font-mono font-bold text-sky-700 text-[11px]">
-                          Invoice #{inv.invoiceNumber} • {inv.invoiceDate}
+                          Receipt #{inv.invoiceNumber} • {inv.invoiceDate}
                         </div>
                         <div className="text-[11px] text-slate-600 truncate">
                           {inv.customerLocation} •{' '}
@@ -458,7 +489,7 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({
                         onClick={() => handleOpenGeneratedInvoice(inv)}
                         className="px-2 py-1 bg-sky-50 hover:bg-sky-100 text-sky-800 font-bold rounded text-[11px] shrink-0"
                       >
-                        Preview
+                        View Bill
                       </button>
                     </div>
                   ))}
@@ -470,59 +501,92 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({
       )}
 
       <div className="bg-white rounded-2xl sm:rounded-3xl border border-slate-200 shadow-sm overflow-hidden">
-        {viewMode === 'generated' ? (
-          filteredInvoices.length === 0 ? (
-            <div className="py-12 px-4 text-center space-y-2">
-              <p className="text-xs sm:text-sm text-slate-500 font-semibold">
-                {searchQuery
-                  ? 'No generated bills match your search.'
-                  : 'No invoices generated yet. Switch to "Create from Site" to preview and generate a bill from an existing Site Details record.'}
-              </p>
-              {unbilledSites.length > 0 && !searchQuery && (
-                <button
-                  type="button"
-                  onClick={() => setViewMode('unbilled')}
-                  className="px-4 py-2 bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold rounded-xl"
-                >
-                  Create Bill from Site ({unbilledSites.length} Ready)
-                </button>
-              )}
-            </div>
-          ) : (
-            <>
-              <div className="md:hidden divide-y divide-slate-100">
-                {filteredInvoices.map((inv) => (
-                  <div key={inv.invoiceId} className="p-3.5 space-y-2">
+        {filteredInvoices.length === 0 ? (
+          <div className="py-12 px-4 text-center space-y-2">
+            <p className="text-xs sm:text-sm text-slate-500 font-semibold">
+              {searchQuery ? 'No matching bills.' : 'No generated Service Bills yet.'}
+            </p>
+          </div>
+        ) : (
+          <>
+            <div className="md:hidden divide-y divide-slate-100">
+              {filteredInvoices.map((inv) => {
+                const duePaise = Math.max(0, (inv.totalPaise || 0) - (inv.paidPaise || 0));
+                const payStatusLabel =
+                  duePaise <= 0
+                    ? `Paid • ${inv.paymentMode}`
+                    : inv.paidPaise > 0
+                      ? `Partial • ${formatIndianRupees(toRupees(duePaise))} due`
+                      : `Unpaid • ${formatIndianRupees(toRupees(duePaise))} due`;
+                const payStatusClass =
+                  duePaise <= 0
+                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                    : inv.paidPaise > 0
+                      ? 'bg-amber-50 text-amber-800 border-amber-200'
+                      : 'bg-red-50 text-red-700 border-red-200';
+                const tankSummaryText = (inv.items || [])
+                  .map(
+                    (it) =>
+                      `${it.qty}× ${resolveInvoiceItemDetailsType(it)} @ ${formatIndianRupees(
+                        toRupees(it.ratePaise || 0)
+                      )}`
+                  )
+                  .join(' • ');
+                return (
+                  <div
+                    key={inv.invoiceId}
+                    data-testid={`billing-invoice-card-${inv.invoiceId}`}
+                    className="p-3.5 space-y-2"
+                  >
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-1.5">
                           <span className="font-mono text-xs font-bold text-sky-700">
-                            Invoice #{inv.invoiceNumber}
+                            Receipt #{inv.invoiceNumber}
                           </span>
-                          {inv.customerId && (
-                            <span className="font-mono text-[10px] font-bold px-1.5 py-0.5 rounded bg-sky-50 text-sky-800 border border-sky-200">
-                              {inv.customerId}
-                            </span>
-                          )}
                         </div>
                         <div className="font-black text-slate-900 text-sm break-words">
-                          {inv.customerName}
+                          {formatCustomerDisplayName(inv.customerName, inv.customerPrefix)}
                         </div>
                         <div className="text-[11px] text-slate-500">
-                          {inv.invoiceDate} • {inv.customerLocation}
+                          {formatIsoDateToDisplayDDMMYYYY(inv.invoiceDate)} • {inv.customerLocation}
+                          {inv.customerContact ? ` • ${inv.customerContact}` : ''}
+                        </div>
+                        {tankSummaryText && (
+                          <div className="text-[11px] text-slate-600 mt-0.5 break-words">
+                            {tankSummaryText}
+                          </div>
+                        )}
+                        <div className="text-[10px] text-slate-500 mt-0.5 flex flex-wrap gap-x-2">
+                          <span>Received: {formatIndianRupees(toRupees(inv.paidPaise || 0))}</span>
+                          <span>Due: {formatIndianRupees(toRupees(duePaise))}</span>
+                          {(inv.discountPaise || 0) > 0 && (
+                            <span>Discount: {formatIndianRupees(toRupees(inv.discountPaise || 0))}</span>
+                          )}
+                          {(inv.extraChargesPaise || 0) > 0 && (
+                            <span>Extra: {formatIndianRupees(toRupees(inv.extraChargesPaise || 0))}</span>
+                          )}
                         </div>
                       </div>
                       <div className="text-right shrink-0">
                         <div className="font-black text-slate-900 text-sm">
                           {formatIndianRupees(toRupees(inv.totalPaise))}
                         </div>
-                        <span className="inline-block px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                          Paid • {inv.paymentMode}
+                        <span className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-bold border ${payStatusClass}`}>
+                          {payStatusLabel}
                         </span>
                       </div>
                     </div>
 
                     <div className="flex flex-wrap items-center justify-end gap-1.5 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => handleOpenPaymentsModal(inv)}
+                        className="px-2.5 py-1.5 text-xs font-semibold text-amber-800 bg-amber-50 hover:bg-amber-100 rounded-lg inline-flex items-center gap-1"
+                      >
+                        <History className="w-3.5 h-3.5" />
+                        <span>{duePaise > 0 ? 'Pay / History' : 'Payments'}</span>
+                      </button>
                       <button
                         type="button"
                         onClick={() => onOpenSiteRecord(inv.siteId, inv.siteYear)}
@@ -537,104 +601,173 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({
                         className="px-2.5 py-1.5 text-xs font-semibold text-sky-700 bg-sky-50 hover:bg-sky-100 rounded-lg inline-flex items-center gap-1"
                       >
                         <Eye className="w-3.5 h-3.5" />
-                        <span>Preview</span>
+                        <span>View Bill</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleShareDirect(inv)}
+                        disabled={downloadingInvoiceId !== null || sharingInvoiceId !== null}
+                        className="px-2.5 py-1.5 text-xs font-semibold text-sky-800 bg-white border border-sky-200 hover:bg-sky-50 disabled:opacity-50 rounded-lg inline-flex items-center gap-1"
+                      >
+                        {sharingInvoiceId === inv.invoiceId ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Share2 className="w-3.5 h-3.5" />
+                        )}
+                        <span>Share</span>
                       </button>
                       <button
                         type="button"
                         onClick={() => handleDownloadDirect(inv)}
-                        disabled={downloadingInvoiceId !== null}
-                        className="px-2.5 py-1.5 text-xs font-semibold text-teal-700 bg-teal-50 hover:bg-teal-100 disabled:opacity-50 rounded-lg inline-flex items-center gap-1"
+                        disabled={downloadingInvoiceId !== null || sharingInvoiceId !== null}
+                        className="px-2.5 py-1.5 text-xs font-semibold text-white bg-orange-600 hover:bg-orange-700 disabled:opacity-50 rounded-lg inline-flex items-center gap-1"
                       >
                         {downloadingInvoiceId === inv.invoiceId ? (
                           <Loader2 className="w-3.5 h-3.5 animate-spin" />
                         ) : (
                           <Download className="w-3.5 h-3.5" />
                         )}
-                        <span>PDF</span>
+                        <span>Download PDF</span>
                       </button>
                     </div>
                   </div>
-                ))}
-              </div>
+                );
+              })}
+            </div>
 
-              <div className="hidden md:block overflow-x-auto">
-                <table className="w-full text-left text-xs border-collapse">
-                  <thead>
-                    <tr className="bg-slate-50/80 border-b border-slate-200 text-slate-500 font-bold uppercase tracking-wider text-[11px]">
-                      <th className="py-3 px-4">Invoice No.</th>
-                      <th className="py-3 px-4">Date</th>
-                      <th className="py-3 px-4">Customer</th>
-                      <th className="py-3 px-4">Tanks</th>
-                      <th className="py-3 px-4 text-right">Total</th>
-                      <th className="py-3 px-4">Status</th>
-                      <th className="py-3 px-4 text-center">Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {filteredInvoices.map((inv) => (
-                      <tr key={inv.invoiceId} className="hover:bg-slate-50/70">
+            <div className="hidden md:block overflow-x-auto">
+              <table className="w-full text-left text-xs border-collapse">
+                <thead>
+                  <tr className="bg-slate-50/80 border-b border-slate-200 text-slate-500 font-bold uppercase tracking-wider text-[11px]">
+                    <th className="py-3 px-4">Receipt No.</th>
+                    <th className="py-3 px-4">Date</th>
+                    <th className="py-3 px-4">Customer</th>
+                    <th className="py-3 px-4">Tanks</th>
+                    <th className="py-3 px-4 text-right">Total</th>
+                    <th className="py-3 px-4">Status</th>
+                    <th className="py-3 px-4 text-center">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {filteredInvoices.map((inv) => {
+                    const duePaise = Math.max(0, (inv.totalPaise || 0) - (inv.paidPaise || 0));
+                    const payStatusLabel =
+                      duePaise <= 0
+                        ? `Paid (${inv.paymentMode})`
+                        : inv.paidPaise > 0
+                          ? `Partial (${formatIndianRupees(toRupees(duePaise))} due)`
+                          : `Unpaid (${formatIndianRupees(toRupees(duePaise))} due)`;
+                    const payStatusClass =
+                      duePaise <= 0
+                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                        : inv.paidPaise > 0
+                          ? 'bg-amber-50 text-amber-800 border-amber-200'
+                          : 'bg-red-50 text-red-700 border-red-200';
+                    const tankSummaryDesktop = (inv.items || [])
+                      .map(
+                        (it) =>
+                          `${it.qty}× ${resolveInvoiceItemDetailsType(it)} @ ${formatIndianRupees(
+                            toRupees(it.ratePaise || 0)
+                          )}`
+                      )
+                      .join(', ');
+                    return (
+                      <tr
+                        key={inv.invoiceId}
+                        data-testid={`billing-invoice-row-${inv.invoiceId}`}
+                        className="hover:bg-slate-50/70"
+                      >
                         <td className="py-3 px-4 font-mono font-bold text-sky-700 whitespace-nowrap">
                           {inv.invoiceNumber}
                         </td>
                         <td className="py-3 px-4 font-semibold text-slate-700 whitespace-nowrap">
-                          {inv.invoiceDate}
+                          {formatIsoDateToDisplayDDMMYYYY(inv.invoiceDate)}
                         </td>
                         <td className="py-3 px-4">
-                          {inv.customerId && (
-                            <div className="flex items-center gap-1 mb-0.5">
-                              <span className="font-mono text-[10px] font-bold px-1.5 py-0.5 rounded bg-sky-50 text-sky-800 border border-sky-200">
-                                {inv.customerId}
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() => handleCopyCustomerId(inv.customerId!)}
-                                aria-label={`Copy Customer ID ${inv.customerId}`}
-                                className="p-0.5 text-slate-400 hover:text-sky-700"
-                              >
-                                {copiedCustomerId === inv.customerId ? (
-                                  <Check className="w-3 h-3 text-emerald-600" />
-                                ) : (
-                                  <Copy className="w-3 h-3" />
-                                )}
-                              </button>
-                            </div>
-                          )}
-                          <div className="font-bold text-slate-900">{inv.customerName}</div>
-                          <div className="text-[11px] text-slate-500">{inv.customerLocation}</div>
+                          <div className="font-bold text-slate-900">
+                            {formatCustomerDisplayName(inv.customerName, inv.customerPrefix)}
+                          </div>
+                          <div className="text-[11px] text-slate-500">
+                            {inv.customerLocation}
+                            {inv.customerContact ? ` • ${inv.customerContact}` : ''}
+                          </div>
                         </td>
                         <td className="py-3 px-4 text-slate-600">
-                          {inv.items.length} {inv.items.length === 1 ? 'Tank' : 'Tanks'}
+                          <div>
+                            {inv.items.length} {inv.items.length === 1 ? 'Tank' : 'Tanks'}
+                          </div>
+                          {tankSummaryDesktop && (
+                            <div className="text-[10px] text-slate-500 max-w-[220px] truncate" title={tankSummaryDesktop}>
+                              {tankSummaryDesktop}
+                            </div>
+                          )}
                         </td>
-                        <td className="py-3 px-4 text-right font-black text-slate-900 whitespace-nowrap">
-                          {formatIndianRupees(toRupees(inv.totalPaise))}
+                        <td className="py-3 px-4 text-right whitespace-nowrap">
+                          <div className="font-black text-slate-900">
+                            {formatIndianRupees(toRupees(inv.totalPaise))}
+                          </div>
+                          <div className="text-[10px] text-slate-500">
+                            Paid: {formatIndianRupees(toRupees(inv.paidPaise || 0))} • Due: {formatIndianRupees(toRupees(duePaise))}
+                          </div>
+                          {(inv.discountPaise || 0) > 0 && (
+                            <div className="text-[10px] text-slate-500">
+                              Discount: {formatIndianRupees(toRupees(inv.discountPaise || 0))}
+                            </div>
+                          )}
+                          {(inv.extraChargesPaise || 0) > 0 && (
+                            <div className="text-[10px] text-slate-500">
+                              Incl. Extra: {formatIndianRupees(toRupees(inv.extraChargesPaise || 0))}
+                            </div>
+                          )}
                         </td>
                         <td className="py-3 px-4">
-                          <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                            Paid ({inv.paymentMode})
+                          <span className={`px-2 py-0.5 rounded-full text-[11px] font-bold border ${payStatusClass}`}>
+                            {payStatusLabel}
                           </span>
                         </td>
                         <td className="py-3 px-4">
                           <div className="flex items-center justify-center gap-1.5">
                             <button
                               type="button"
+                              onClick={() => handleOpenPaymentsModal(inv)}
+                              className="px-2.5 py-1 bg-amber-50 hover:bg-amber-100 text-amber-800 font-bold rounded-lg inline-flex items-center gap-1"
+                            >
+                              <History className="w-3.5 h-3.5" />
+                              <span>{duePaise > 0 ? 'Pay' : 'History'}</span>
+                            </button>
+                            <button
+                              type="button"
                               onClick={() => handleOpenGeneratedInvoice(inv)}
                               className="px-2.5 py-1 bg-sky-50 hover:bg-sky-100 text-sky-700 font-bold rounded-lg inline-flex items-center gap-1"
                             >
                               <Eye className="w-3.5 h-3.5" />
-                              <span>Preview</span>
+                              <span>View Bill</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleShareDirect(inv)}
+                              disabled={downloadingInvoiceId !== null || sharingInvoiceId !== null}
+                              className="px-2.5 py-1 bg-white border border-sky-200 hover:bg-sky-50 disabled:opacity-50 text-sky-800 font-bold rounded-lg inline-flex items-center gap-1"
+                            >
+                              {sharingInvoiceId === inv.invoiceId ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              ) : (
+                                <Share2 className="w-3.5 h-3.5" />
+                              )}
+                              <span>Share</span>
                             </button>
                             <button
                               type="button"
                               onClick={() => handleDownloadDirect(inv)}
-                              disabled={downloadingInvoiceId !== null}
-                              className="px-2.5 py-1 bg-teal-50 hover:bg-teal-100 disabled:opacity-50 text-teal-700 font-bold rounded-lg inline-flex items-center gap-1"
+                              disabled={downloadingInvoiceId !== null || sharingInvoiceId !== null}
+                              className="px-2.5 py-1 bg-orange-600 hover:bg-orange-700 disabled:opacity-50 text-white font-bold rounded-lg inline-flex items-center gap-1"
                             >
                               {downloadingInvoiceId === inv.invoiceId ? (
                                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
                               ) : (
                                 <Download className="w-3.5 h-3.5" />
                               )}
-                              <span>PDF</span>
+                              <span>Download PDF</span>
                             </button>
                             <button
                               type="button"
@@ -647,81 +780,152 @@ export const BillingScreen: React.FC<BillingScreenProps> = ({
                           </div>
                         </td>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </>
-          )
-        ) : filteredUnbilledSites.length === 0 ? (
-          <div className="py-12 px-4 text-center text-xs sm:text-sm text-slate-400">
-            All active site records already have generated invoices, or no sites match your search.
-          </div>
-        ) : (
-          <div className="divide-y divide-slate-100">
-            {filteredUnbilledSites.map((site) => (
-              <div
-                key={site.id}
-                className="p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-slate-50/70"
-              >
-                <div className="min-w-0 space-y-0.5">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-black text-slate-900 text-sm">{site.customerName}</span>
-                    {site.customerId && (
-                      <span className="font-mono text-[10px] font-bold px-2 py-0.5 rounded bg-sky-50 text-sky-800 border border-sky-200">
-                        {site.customerId}
-                      </span>
-                    )}
-                    <span className="font-mono text-xs font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-700">
-                      Bill Book #{site.billNumber}
-                    </span>
-                  </div>
-                  <div className="text-xs text-slate-500">
-                    {site.workDate} • {site.location} • {site.totalTanks}{' '}
-                    {site.totalTanks === 1 ? 'Tank' : 'Tanks'} •{' '}
-                    <strong className="text-slate-800">
-                      {formatIndianRupees(toRupees(site.finalValuePaise))}
-                    </strong>{' '}
-                    ({site.paymentMode})
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-2 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => onOpenSiteRecord(site.id, site.calendarYear || site.year)}
-                    className="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl inline-flex items-center gap-1"
-                  >
-                    <Building2 className="w-3.5 h-3.5" />
-                    <span>Open Site</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleOpenDraftPreview(site)}
-                    className="px-3.5 py-2 bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold rounded-xl inline-flex items-center gap-1.5 shadow-sm"
-                  >
-                    <FilePlus2 className="w-3.5 h-3.5" />
-                    <span>Preview &amp; Create Bill</span>
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </>
         )}
       </div>
 
+      {paymentModalInvoice && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Invoice Payment History and Collection"
+          className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3"
+        >
+          <div className="bg-white rounded-2xl w-full max-w-lg p-4 sm:p-5 shadow-2xl border border-slate-200 space-y-3">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h2 className="text-sm sm:text-base font-black text-slate-900">
+                  Payments — Receipt #{paymentModalInvoice.invoiceNumber}
+                </h2>
+                <p className="text-xs text-slate-600">
+                  {formatCustomerDisplayName(
+                    paymentModalInvoice.customerName,
+                    paymentModalInvoice.customerPrefix
+                  )}{' '}
+                  • Bill {formatIndianRupees(toRupees(paymentModalInvoice.totalPaise))} • Received{' '}
+                  {formatIndianRupees(toRupees(paymentModalInvoice.paidPaise))} • Balance{' '}
+                  <strong className="text-red-700">
+                    {formatIndianRupees(
+                      toRupees(
+                        Math.max(
+                          0,
+                          (paymentModalInvoice.totalPaise || 0) - (paymentModalInvoice.paidPaise || 0)
+                        )
+                      )
+                    )}
+                  </strong>
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPaymentModalInvoice(null)}
+                aria-label="Close payments dialog"
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="bg-slate-50 rounded-xl border border-slate-200 p-3 space-y-1.5 text-xs max-h-40 overflow-y-auto">
+              <div className="font-bold text-slate-700">Payment History</div>
+              {(paymentsByInvoiceId.get(paymentModalInvoice.invoiceId) || []).length === 0 ? (
+                <div className="text-slate-500 text-[11px]">No payment transactions logged yet.</div>
+              ) : (
+                (paymentsByInvoiceId.get(paymentModalInvoice.invoiceId) || []).map((p) => (
+                  <div key={p.paymentId} className="flex items-center justify-between gap-2 py-1 border-b border-slate-200/70 last:border-b-0">
+                    <div>
+                      <span className="font-semibold text-slate-800">
+                        {formatIsoDateToDisplayDDMMYYYY(p.paymentDate)}
+                      </span>{' '}
+                      <span className="px-1.5 py-0.5 rounded bg-white border border-slate-200 text-[10px] font-bold">
+                        {p.paymentMode}
+                      </span>
+                      {p.notes && <span className="ml-2 text-[11px] text-slate-500">{p.notes}</span>}
+                    </div>
+                    <strong className="text-emerald-700">{formatIndianRupees(toRupees(p.amountPaise))}</strong>
+                  </div>
+                ))
+              )}
+            </div>
+
+            {Math.max(0, (paymentModalInvoice.totalPaise || 0) - (paymentModalInvoice.paidPaise || 0)) > 0 && (
+              <form onSubmit={handleSubmitPayment} className="space-y-2.5 pt-2 border-t border-slate-200 text-xs">
+                <div className="font-bold text-slate-800">Record New Payment</div>
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="block font-bold text-slate-700 mb-0.5">Amount (₹)</label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0.01"
+                      value={payAmount}
+                      onChange={(e) => setPayAmount(e.target.value)}
+                      required
+                      className="w-full px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg font-bold"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-bold text-slate-700 mb-0.5">Date</label>
+                    <input
+                      type="date"
+                      value={payDate}
+                      max={getKolkataDateString()}
+                      onChange={(e) => setPayDate(e.target.value)}
+                      required
+                      className="w-full px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg font-medium"
+                    />
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {COLLECTION_PAYMENT_MODES.map((m) => (
+                    <button
+                      key={m}
+                      type="button"
+                      onClick={() => setPayMode(m)}
+                      className={`py-1.5 rounded-lg border font-bold ${
+                        payMode === m ? 'bg-sky-600 text-white border-sky-600' : 'bg-white text-slate-700 border-slate-200'
+                      }`}
+                    >
+                      {m}
+                    </button>
+                  ))}
+                </div>
+                <input
+                  type="text"
+                  placeholder="Optional payment note"
+                  value={payNotes}
+                  onChange={(e) => setPayNotes(e.target.value)}
+                  className="w-full px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg"
+                />
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="submit"
+                    disabled={savingPay}
+                    className="px-4 py-2 bg-sky-600 hover:bg-sky-700 disabled:opacity-60 text-white font-bold rounded-xl inline-flex items-center gap-1"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>{savingPay ? 'Saving...' : 'Save Payment'}</span>
+                  </button>
+                </div>
+              </form>
+            )}
+          </div>
+        </div>
+      )}
+
       <InvoicePreviewModal
         isOpen={Boolean(previewInvoice)}
-        onClose={() => {
-          setPreviewInvoice(null);
-          setPreviewSite(null);
-        }}
-        invoice={previewInvoice}
-        isDraftPreview={isDraftPreview}
-        onGenerateInvoice={isDraftPreview ? handleCommitInvoice : undefined}
+        onClose={() => setPreviewInvoice(null)}
+        invoice={previewInvoice ? applyBrandingToInvoice(resolveInvoiceWithPrefix(previewInvoice), branding) : null}
+        branding={branding}
+        isDraftPreview={false}
         onOpenSiteRecord={(inv) => {
           setPreviewInvoice(null);
-          setPreviewSite(null);
           onOpenSiteRecord(inv.siteId, inv.siteYear);
         }}
       />

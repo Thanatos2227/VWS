@@ -13,6 +13,8 @@ export interface FileSaveResult {
   path?: string;
   shared?: boolean;
   shareCancelled?: boolean;
+  notificationShown?: boolean;
+  notificationPermissionDenied?: boolean;
   nativeError?: string;
   error?: string;
 }
@@ -44,6 +46,32 @@ export function describeFileSaveOutcome(res: FileSaveResult): string {
     return `Saved "${name}" via browser download fallback (native Documents write failed: ${res.nativeError || 'unavailable'}).`;
   }
   return `Downloaded "${name}".`;
+}
+
+/**
+ * Formats a truthful share outcome without claiming success unless native Share completed.
+ */
+export function describeShareOutcome(res: FileSaveResult): { ok: boolean; message: string } {
+  const name = res.fileName || 'file';
+  if (!res.success) {
+    return { ok: false, message: res.error || `Failed to save ${name} for sharing.` };
+  }
+  if (res.saveMethod === 'NATIVE_FILESYSTEM') {
+    if (res.shared) {
+      return { ok: true, message: `Shared "${name}" via Android Share.` };
+    }
+    if (res.shareCancelled) {
+      return {
+        ok: false,
+        message: `Saved "${name}" to Documents/VWS_Backups, but sharing was cancelled or did not complete.`
+      };
+    }
+    return { ok: false, message: `Saved "${name}", but sharing did not complete.` };
+  }
+  return {
+    ok: false,
+    message: `Downloaded "${name}" in browser (native Android Share is unavailable in browser).`
+  };
 }
 
 async function resolveUniqueNativeFileName(baseSafeName: string): Promise<string> {

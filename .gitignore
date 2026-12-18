@@ -14,11 +14,17 @@ functions/lib/
 .env
 .env.*
 !.env.example
+*.jks
+*.keystore
+*.p12
+android/app/google-services.json
 
-# Ephemeral Generated Security Rules (firestore.rules.template is the single source in Git)
-
-# Firebase Cache & Emulators
-
+# Local Databases & Backups
+*.sqlite
+*.sqlite3
+*.db
+*.db-wal
+*.db-shm
 
 # Logs & Debugging
 npm-debug.log*

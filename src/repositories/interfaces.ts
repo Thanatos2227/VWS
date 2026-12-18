@@ -1,20 +1,29 @@
 import type {
+  AttendanceStatus,
   AuditLogEntry,
   BusinessBrandingConfig,
   BusinessBrandingData,
+  CustomerPrefix,
   CustomerRecord,
   CustomServiceReminderRecord,
   DailyAccountsRecord,
+  ExtraChargeSpec,
+  InvoicePaymentRecord,
   InvoiceRecord,
+  NextDueCycleType,
   PaymentMode,
   ServiceReminderStateRecord,
   SiteRecord,
+  StaffMemberRecord,
+  StaffType,
+  TankMeasurementMode,
   TankType
 } from '../types/database';
 
 export interface CreateSiteInput {
   workDate: string;
   customerId?: string;
+  customerPrefix?: CustomerPrefix;
   customerName: string;
   location: string;
   contactNumber: string;
@@ -23,11 +32,18 @@ export interface CreateSiteInput {
   paymentMode: PaymentMode;
   billValuePaise: number;
   discountPaise: number;
+  extraCharges?: ExtraChargeSpec[];
+  initialPaidPaise?: number | null;
+  nextDueCycle?: NextDueCycleType | null;
   tanks: Array<{
     tankType: TankType;
+    measurementMode?: TankMeasurementMode | null;
     length: number;
     breadth: number;
     height: number;
+    capacityLitres?: number;
+    qty?: number;
+    ratePaise?: number;
   }>;
 }
 
@@ -40,11 +56,23 @@ export interface CreateSiteCorrectionInput extends CreateSiteInput {
 export interface SaveDailyAccountsInput {
   entryDate: string;
   official: {
-    refreshmentPaise: number;
-    transportPaise: number;
-    sparesHOPaise: number;
+    refreshmentPaise?: number;
+    transportPaise?: number;
+    sparesHOPaise?: number;
+    customEntries?: Array<{
+      id: string;
+      categoryName: string;
+      amountPaise: number;
+    }>;
     staffAttendanceCount: number;
     staffAttendanceExpensePaise: number;
+    attendanceEntries?: Array<{
+      attendanceId?: string;
+      staffId?: string;
+      staffName: string;
+      staffType: StaffType;
+      status: AttendanceStatus;
+    }>;
     staffSalaryMode: 'COMBINED' | 'INDIVIDUAL';
     staffSalaryPaise: number;
     salaryEntries: Array<{
@@ -56,11 +84,16 @@ export interface SaveDailyAccountsInput {
     notes?: string;
   };
   personal: {
-    transportPaise: number;
-    refreshmentPaise: number;
-    groceriesVegMilkPaise: number;
-    lunchDinnerPaise: number;
-    otherPaise: number;
+    transportPaise?: number;
+    refreshmentPaise?: number;
+    groceriesVegMilkPaise?: number;
+    lunchDinnerPaise?: number;
+    otherPaise?: number;
+    customEntries?: Array<{
+      id: string;
+      categoryName: string;
+      amountPaise: number;
+    }>;
     notes?: string;
   };
   auditReason?: string;
@@ -143,17 +176,20 @@ export interface AccountsRepository {
   getDailyAccountForDate(entryDate: string): Promise<DailyAccountsRecord | null>;
   listDailyAccountsForYear(calendarYear: number): Promise<DailyAccountsRecord[]>;
   listDailyAccountsInRange(startDate: string, endDate: string): Promise<DailyAccountsRecord[]>;
+  listStaffMembers?(): Promise<StaffMemberRecord[]>;
   getAuditLogForDate(entryDate: string): Promise<AuditLogEntry[]>;
 }
 
 export interface CustomerRepository {
   createCustomer(input: {
+    customerPrefix?: CustomerPrefix;
     customerName: string;
     primaryLocation: string;
     contactNumber: string;
   }): Promise<CustomerRecord>;
   updateCustomer(input: {
     customerId: string;
+    customerPrefix?: CustomerPrefix;
     customerName: string;
     primaryLocation: string;
     contactNumber: string;
@@ -163,8 +199,29 @@ export interface CustomerRepository {
   searchCustomers(query: string): Promise<CustomerRecord[]>;
 }
 
+export interface CreateInvoiceForSiteOptions {
+  initialPaidPaise?: number;
+  initialPaymentDate?: string;
+  initialPaymentMode?: PaymentMode;
+  paymentNotes?: string;
+}
+
+export interface CreateInvoicePaymentInput {
+  invoiceId: string;
+  paymentDate: string;
+  paymentMode: PaymentMode;
+  amountPaise: number;
+  notes?: string;
+  idempotencyKey?: string;
+}
+
 export interface InvoiceRepository {
-  createInvoiceForSite(siteId: string): Promise<InvoiceRecord>;
+  createInvoiceForSite(siteId: string, options?: CreateInvoiceForSiteOptions): Promise<InvoiceRecord>;
+  recordInvoicePayment(
+    input: CreateInvoicePaymentInput
+  ): Promise<{ payment: InvoicePaymentRecord; invoice: InvoiceRecord }>;
+  listInvoicePayments(): Promise<InvoicePaymentRecord[]>;
+  listPaymentsForInvoice(invoiceId: string): Promise<InvoicePaymentRecord[]>;
   getInvoiceBySiteId(siteId: string): Promise<InvoiceRecord | null>;
   listInvoices(): Promise<InvoiceRecord[]>;
 }
@@ -205,6 +262,18 @@ export interface ReminderRepository {
     status: 'PENDING' | 'COMPLETED';
   }): Promise<CustomServiceReminderRecord>;
   listCustomReminders(): Promise<CustomServiceReminderRecord[]>;
+  upsertNextDueReminderState(input: {
+    dueEventKey: string;
+    customerId?: string | null;
+    siteId: string;
+    serviceCycle: '6_MONTH' | '1_YEAR';
+    lastServiceDate: string;
+    nextDueDate: string;
+    reminderStatus: 'PENDING' | 'REMINDER_SENT';
+    reminderSentAt?: string | null;
+    notes?: string;
+  }): Promise<import('../types/database').NextDueReminderStateRecord>;
+  listNextDueReminderStates(): Promise<import('../types/database').NextDueReminderStateRecord[]>;
 }
 
 export interface BrandingRepository {
